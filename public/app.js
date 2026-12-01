@@ -1,6 +1,8 @@
 (() => {
   const i18n = window.snabbyI18n;
   const t = (key, vars) => i18n.t(key, vars);
+  const BASE_PATH = location.pathname.replace(/\/[^/]*$/, '');
+  const apiUrl = (p) => `${BASE_PATH}${p}`;
 
   const state = {
     deviceId: getOrCreateDeviceId(),
@@ -365,7 +367,7 @@
         const sLabel = statusLabel(item.status);
         const actionBtn = isFile
           ? isDone
-            ? `<a href="/api/transfers/${encodeURIComponent(item.id)}/download" class="btn btn-icon" aria-label="${escapeHtml(t('aria_download'))} ${escapeHtml(item.filename)}" title="${escapeHtml(t('aria_download'))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>`
+            ? `<a href="${apiUrl(`/api/transfers/${encodeURIComponent(item.id)}/download`)}" class="btn btn-icon" aria-label="${escapeHtml(t('aria_download'))} ${escapeHtml(item.filename)}" title="${escapeHtml(t('aria_download'))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>`
             : ''
           : `<button type="button" class="btn btn-icon" data-copy-text="${escapeHtml(item.text_content || '')}" aria-label="${escapeHtml(t('aria_copy_text'))}" title="${escapeHtml(t('aria_copy_text'))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
 
@@ -406,7 +408,7 @@
 
   async function loadNetwork() {
     try {
-      const res = await fetch('/api/network');
+      const res = await fetch(apiUrl('/api/network'));
       if (!res.ok) return;
       const data = await res.json();
       state.network = data;
@@ -433,7 +435,7 @@
     els.historyLoading.classList.remove('hidden');
     els.historyError.classList.add('hidden');
     try {
-      const res = await fetch('/api/transfers');
+      const res = await fetch(apiUrl('/api/transfers'));
       if (!res.ok) throw new Error('Failed to load history');
       const data = await res.json();
       state.history = data.transfers || [];
@@ -450,7 +452,7 @@
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const startedAt = Date.now();
-      xhr.open('POST', `/api/transfers/${encodeURIComponent(transferId)}/upload`);
+      xhr.open('POST', apiUrl(`/api/transfers/${encodeURIComponent(transferId)}/upload`));
       xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
 
       xhr.upload.onprogress = (ev) => {
@@ -516,7 +518,7 @@
     els.btnSendFilesLabel.textContent = t('btn_preparing');
 
     try {
-      const res = await fetch('/api/transfers/init', {
+      const res = await fetch(apiUrl('/api/transfers/init'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -571,7 +573,7 @@
     state.downloadingNext = true;
     const item = state.downloadQueue.shift();
     const a = document.createElement('a');
-    a.href = `/api/transfers/${encodeURIComponent(item.id)}/download`;
+    a.href = apiUrl(`/api/transfers/${encodeURIComponent(item.id)}/download`);
     a.download = item.filename || '';
     a.rel = 'noopener';
     document.body.appendChild(a);
@@ -595,7 +597,7 @@
   function connectWs() {
     if (state.ws && state.ws.readyState <= 1) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    const ws = new WebSocket(`${proto}//${location.host}${BASE_PATH}/ws`);
     state.ws = ws;
 
     ws.onopen = () => {
@@ -833,7 +835,7 @@
       }
       const targetPeer = state.peers.find((p) => p.id === state.selectedTargetId);
       try {
-        const res = await fetch('/api/transfers/init', {
+        const res = await fetch(apiUrl('/api/transfers/init'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -876,7 +878,7 @@
       const delBtn = e.target.closest('[data-delete-id]');
       if (delBtn) {
         const id = delBtn.dataset.deleteId;
-        const res = await fetch(`/api/transfers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        const res = await fetch(apiUrl(`/api/transfers/${encodeURIComponent(id)}`), { method: 'DELETE' });
         if (res.ok) {
           showToast(t('toast_item_deleted'));
           loadHistory();
@@ -887,7 +889,7 @@
     els.btnClearHistory.addEventListener('click', async () => {
       if (state.history.length === 0) return;
       if (!confirm(t('confirm_clear_history'))) return;
-      const res = await fetch('/api/transfers', { method: 'DELETE' });
+      const res = await fetch(apiUrl('/api/transfers'), { method: 'DELETE' });
       if (res.ok) {
         showToast(t('toast_history_cleared'));
         loadHistory();
@@ -923,7 +925,7 @@
     els.pinSettingsForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       const pin = els.pinSetInput.value.trim();
-      const res = await fetch('/api/settings/pin', {
+      const res = await fetch(apiUrl('/api/settings/pin'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'enable', pin }),
@@ -939,7 +941,7 @@
     });
 
     els.btnDisablePin.addEventListener('click', async () => {
-      const res = await fetch('/api/settings/pin', {
+      const res = await fetch(apiUrl('/api/settings/pin'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'disable' }),
@@ -957,7 +959,7 @@
     els.pinVerifyForm.addEventListener('submit', async (e) => {
       e.preventDefault();
       els.pinVerifyError.classList.add('hidden');
-      const res = await fetch('/api/auth/verify', {
+      const res = await fetch(apiUrl('/api/auth/verify'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ pin: els.pinVerifyInput.value.trim() }),
@@ -990,7 +992,7 @@
     syncThemeIcons();
     bindEvents();
     try {
-      const res = await fetch('/api/auth/status');
+      const res = await fetch(apiUrl('/api/auth/status'));
       const data = await res.json();
       if (data.pinEnabled && !data.authorized) {
         els.appShell.classList.add('hidden');

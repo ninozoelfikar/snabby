@@ -10,6 +10,8 @@ const db = require('./db');
 
 const PORT = Number(process.env.PORT || 4888);
 const HOST = process.env.HOST || '0.0.0.0';
+const PUBLIC_URL = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
+const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
 const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_BYTES || 2 * 1024 * 1024 * 1024); // 2 GB default
 const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
 const PIN_MAX_ATTEMPTS = 5;
@@ -79,7 +81,7 @@ function isAuthorized(req) {
 function isSameOrigin(req) {
   const origin = req.headers.origin;
   if (!origin) return true;
-  const host = req.headers.host;
+  const host = (TRUST_PROXY && req.headers['x-forwarded-host']) || req.headers.host;
   if (!host) return false;
   try {
     const originUrl = new URL(origin);
@@ -87,6 +89,20 @@ function isSameOrigin(req) {
   } catch {
     return false;
   }
+}
+
+function isSecureRequest(req) {
+  if (req.socket?.encrypted) return true;
+  if (TRUST_PROXY) {
+    const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
+    return proto === 'https';
+  }
+  return false;
+}
+
+function buildSessionCookie(req, token) {
+  const securePart = isSecureRequest(req) ? '; Secure' : '';
+  return `snabby_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400${securePart}`;
 }
 
 function hasJsonContentType(req) {
@@ -171,11 +187,17 @@ function sanitizeFilename(name) {
 }
 
 function getClientIp(req) {
+  if (TRUST_PROXY && req.headers['x-forwarded-for']) {
+    return String(req.headers['x-forwarded-for']).split(',')[0].trim().replace(/^::ffff:/, '');
+  }
   const raw = req.socket?.remoteAddress || '';
   return raw.replace(/^::ffff:/, '');
 }
 
 function getNetworkAddresses() {
+  if (PUBLIC_URL) {
+    return [{ iface: 'public', address: new URL(PUBLIC_URL).host, url: `${PUBLIC_URL}/`, priority: 0 }];
+  }
   const interfaces = os.networkInterfaces();
   const candidates = [];
   for (const [iface, list] of Object.entries(interfaces)) {
@@ -280,7 +302,7 @@ async function handleApi(req, res, parsedUrl) {
       const token = crypto.randomBytes(24).toString('hex');
       activeSessions.set(token, Date.now() + SESSION_TTL_MS);
       setSecurityHeaders(res);
-      res.setHeader('Set-Cookie', `snabby_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
+      res.setHeader('Set-Cookie', buildSessionCookie(req, token));
       return sendJson(res, 200, { ok: true });
     } catch {
       return sendJson(res, 400, { error: 'Permintaan tidak valid.' });
@@ -332,7 +354,7 @@ async function handleApi(req, res, parsedUrl) {
       activeSessions.clear();
       activeSessions.set(token, Date.now() + SESSION_TTL_MS);
       setSecurityHeaders(res);
-      res.setHeader('Set-Cookie', `snabby_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400`);
+      res.setHeader('Set-Cookie', buildSessionCookie(req, token));
       broadcastWs({ type: 'security:pin-changed', pinEnabled: true });
       return sendJson(res, 200, { ok: true, pinEnabled: true });
     } catch {

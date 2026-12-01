@@ -1,9 +1,19 @@
 const path = require('path');
+const fs = require('fs');
 const crypto = require('crypto');
-const { DatabaseSync } = require('node:sqlite');
 
-const DB_PATH = path.join(__dirname, 'data', 'snabby.db');
-const db = new DatabaseSync(DB_PATH);
+const DATA_DIR = path.join(__dirname, 'data');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+const DB_PATH = path.join(DATA_DIR, 'snabby.db');
+
+let db;
+try {
+  const { DatabaseSync } = require('node:sqlite');
+  db = new DatabaseSync(DB_PATH);
+} catch {
+  const BetterSqlite3 = require('better-sqlite3');
+  db = new BetterSqlite3(DB_PATH);
+}
 
 db.exec(`
   PRAGMA journal_mode = WAL;
