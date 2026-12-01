@@ -20,6 +20,7 @@
 - **Riwayat Persisten SQLite**: Memanfaatkan modul bawaan `node:sqlite` (Node.js 24+), tanpa kompilasi native tambahan.
 - **100% Offline-Ready**: Font lokal (`Plus Jakarta Sans`) dan QR Code SVG dibangkitkan langsung dari server lokal tanpa koneksi internet.
 - **Tema Terang & Gelap**: Desain *sticker playful* mobile-first dengan tombol Dark Mode.
+- **Multi-Bahasa (ID / EN)**: Ganti bahasa antarmuka Bahasa Indonesia dan English secara instan langsung dari sidebar atau header HP.
 
 ## Keamanan
 

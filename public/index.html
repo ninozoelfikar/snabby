@@ -16,16 +16,16 @@
       <div class="brand-lockup brand-lockup-logo">
         <img src="/snabby-logo.png?v=3" alt="Snabby" class="brand-logo" />
       </div>
-      <h1>Akses Ruangan Terkunci</h1>
-      <p class="pin-desc">Jaringan ini dilindungi PIN keamanan. Masukkan PIN untuk mulai bertukar file.</p>
+      <h1 data-i18n="pin_gate_title">Akses Ruangan Terkunci</h1>
+      <p class="pin-desc" data-i18n="pin_gate_desc">Jaringan ini dilindungi PIN keamanan. Masukkan PIN untuk mulai bertukar file.</p>
       <form id="pin-verify-form" class="form-stack" novalidate>
         <div class="field-group">
-          <label for="pin-verify-input">PIN Ruangan</label>
-          <span class="field-hint">Masukkan 4 angka dari perangkat utama</span>
+          <label for="pin-verify-input" data-i18n="pin_room_label">PIN Ruangan</label>
+          <span class="field-hint" data-i18n="pin_room_hint">Masukkan 4 angka dari perangkat utama</span>
           <input id="pin-verify-input" type="password" inputmode="numeric" maxlength="4" autocomplete="one-time-code" required />
         </div>
         <div id="pin-verify-error" class="form-error hidden" role="alert"></div>
-        <button type="submit" class="btn btn-primary btn-full">Buka Akses Snabby</button>
+        <button type="submit" class="btn btn-primary btn-full" data-i18n="pin_unlock_btn">Buka Akses Snabby</button>
       </form>
     </div>
   </div>
@@ -35,22 +35,22 @@
       <div class="sidebar-top">
         <div class="brand-lockup brand-lockup-stack">
           <img src="/snabby-logo.png?v=3" alt="Snabby" class="brand-logo" />
-          <div class="brand-sub">Transfer Jaringan Lokal</div>
+          <div class="brand-sub" data-i18n="brand_sub">Transfer Jaringan Lokal</div>
         </div>
 
         <nav class="nav-list">
           <button type="button" class="nav-item active" data-view="radar" aria-current="page">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
-            <span>Kirim &amp; Radar</span>
+            <span data-i18n="nav_radar">Kirim &amp; Radar</span>
           </button>
           <button type="button" class="nav-item" data-view="history">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
-            <span>Riwayat Transfer</span>
+            <span data-i18n="nav_history">Riwayat Transfer</span>
             <span id="nav-history-count" class="nav-badge hidden">0</span>
           </button>
           <button type="button" class="nav-item" data-view="connect">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-            <span>Hubungkan &amp; Setelan</span>
+            <span data-i18n="nav_connect">Hubungkan &amp; Setelan</span>
           </button>
         </nav>
       </div>
@@ -59,18 +59,21 @@
         <div class="self-card">
           <div class="self-meta">
             <span id="conn-dot" class="status-dot connecting" aria-hidden="true"></span>
-            <span id="conn-label" class="self-status">Menghubungkan...</span>
+            <span id="conn-label" class="self-status" data-i18n="conn_connecting">Menghubungkan...</span>
           </div>
           <div id="sidebar-device-name" class="self-name">Perangkat Ini</div>
-          <div id="sidebar-lan-url" class="self-url">Memuat alamat...</div>
+          <div id="sidebar-lan-url" class="self-url">...</div>
         </div>
 
         <div class="sidebar-actions">
           <button type="button" id="btn-open-qr" class="btn btn-secondary btn-sm">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-            <span>Kode QR</span>
+            <span data-i18n="btn_qr">Kode QR</span>
           </button>
-          <button type="button" id="btn-theme-toggle" class="btn btn-icon" aria-label="Ganti mode terang atau gelap" title="Ganti mode terang atau gelap">
+          <button type="button" id="btn-lang-toggle" class="btn btn-icon btn-lang" data-i18n-aria="aria_lang" aria-label="Ganti bahasa (ID / EN)" title="Ganti bahasa (ID / EN)">
+            <span class="lang-code">ID</span>
+          </button>
+          <button type="button" id="btn-theme-toggle" class="btn btn-icon" data-i18n-aria="aria_theme" aria-label="Ganti mode terang atau gelap" title="Ganti mode terang atau gelap">
             <svg id="icon-moon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
             <svg id="icon-sun" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
           </button>
@@ -84,10 +87,13 @@
           <img src="/snabby-logo.png?v=3" alt="Snabby" class="brand-logo brand-logo-mobile" />
         </div>
         <div class="mobile-header-actions">
-          <button type="button" id="btn-mobile-qr" class="btn btn-icon" aria-label="Tampilkan Kode QR" title="Tampilkan Kode QR">
+          <button type="button" id="btn-mobile-lang" class="btn btn-icon btn-lang" data-i18n-aria="aria_lang" aria-label="Ganti bahasa (ID / EN)" title="Ganti bahasa (ID / EN)">
+            <span class="lang-code">ID</span>
+          </button>
+          <button type="button" id="btn-mobile-qr" class="btn btn-icon" data-i18n-aria="aria_qr" aria-label="Tampilkan Kode QR" title="Tampilkan Kode QR">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
           </button>
-          <button type="button" id="btn-mobile-theme" class="btn btn-icon" aria-label="Ganti tema" title="Ganti tema">
+          <button type="button" id="btn-mobile-theme" class="btn btn-icon" data-i18n-aria="aria_theme" aria-label="Ganti tema" title="Ganti tema">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
           </button>
         </div>
@@ -98,8 +104,8 @@
         <section id="view-radar" class="view active" aria-labelledby="radar-heading">
           <div class="page-head">
             <div>
-              <h1 id="radar-heading">Kirim File di Jaringan Lokal</h1>
-              <p class="page-sub">Pilih perangkat tujuan, lalu tarik atau pilih file untuk mengirim langsung tanpa internet.</p>
+              <h1 id="radar-heading" data-i18n="radar_heading">Kirim File di Jaringan Lokal</h1>
+              <p class="page-sub" data-i18n="radar_sub">Pilih perangkat tujuan, lalu tarik atau pilih file untuk mengirim langsung tanpa internet.</p>
             </div>
             <div class="head-chip" id="peer-count-label">1 perangkat aktif</div>
           </div>
@@ -107,8 +113,8 @@
           <div class="radar-grid">
             <div class="panel">
               <div class="panel-head">
-                <h2>Perangkat Tujuan</h2>
-                <button type="button" id="btn-refresh-peers" class="btn btn-icon btn-ghost" aria-label="Segarkan daftar perangkat" title="Segarkan daftar perangkat">
+                <h2 data-i18n="panel_targets">Perangkat Tujuan</h2>
+                <button type="button" id="btn-refresh-peers" class="btn btn-icon btn-ghost" data-i18n-aria="aria_refresh_peers" aria-label="Segarkan daftar perangkat" title="Segarkan daftar perangkat">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
                 </button>
               </div>
@@ -117,7 +123,7 @@
 
             <div class="panel">
               <div class="panel-head">
-                <h2>Kirim File</h2>
+                <h2 data-i18n="panel_send_file">Kirim File</h2>
                 <span id="selected-target-pill" class="target-pill">Tujuan: Semua Perangkat</span>
               </div>
 
@@ -126,22 +132,22 @@
                 <div class="dropzone-icon" aria-hidden="true">
                   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
                 </div>
-                <div class="dropzone-title">Tarik file ke sini atau klik untuk memilih</div>
-                <div class="dropzone-sub">Mendukung banyak file sekaligus: foto, video, dokumen, aplikasi, dan arsip.</div>
+                <div class="dropzone-title" data-i18n="dropzone_title">Tarik file ke sini atau klik untuk memilih</div>
+                <div class="dropzone-sub" data-i18n="dropzone_sub">Mendukung banyak file sekaligus: foto, video, dokumen, aplikasi, dan arsip.</div>
               </div>
 
               <div id="staged-files-wrap" class="staged-wrap hidden">
                 <div class="staged-head">
                   <span id="staged-summary">0 file siap dikirim</span>
-                  <button type="button" id="btn-clear-staged" class="btn btn-sm btn-danger-outline btn-compact-mobile" aria-label="Kosongkan daftar file" title="Kosongkan daftar file">
+                  <button type="button" id="btn-clear-staged" class="btn btn-sm btn-danger-outline btn-compact-mobile" data-i18n-aria="btn_clear_staged" aria-label="Kosongkan" title="Kosongkan">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-                    <span class="hide-mobile">Kosongkan</span>
+                    <span class="hide-mobile" data-i18n="btn_clear_staged">Kosongkan</span>
                   </button>
                 </div>
                 <ul id="staged-list" class="staged-list"></ul>
                 <button type="button" id="btn-send-files" class="btn btn-primary btn-full">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                  <span>Kirim Sekarang</span>
+                  <span id="btn-send-files-label" data-i18n="btn_send_now">Kirim Sekarang</span>
                 </button>
               </div>
 
@@ -149,13 +155,13 @@
 
               <form id="text-send-form" class="form-stack" novalidate>
                 <div class="field-group">
-                  <label for="quick-text-input">Kirim Teks atau Tautan</label>
-                  <span class="field-hint">Tempel tautan atau catatan singkat untuk dikirim</span>
+                  <label for="quick-text-input" data-i18n="quick_text_label">Kirim Teks atau Tautan</label>
+                  <span class="field-hint" data-i18n="quick_text_hint">Tempel tautan atau catatan singkat untuk dikirim</span>
                   <div class="inline-send">
                     <textarea id="quick-text-input" rows="2"></textarea>
-                    <button type="submit" class="btn btn-secondary btn-compact-mobile" aria-label="Kirim Teks" title="Kirim Teks">
+                    <button type="submit" class="btn btn-secondary btn-compact-mobile" data-i18n-aria="btn_send_text" aria-label="Kirim Teks" title="Kirim Teks">
                       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-                      <span class="hide-mobile">Kirim Teks</span>
+                      <span class="hide-mobile" data-i18n="btn_send_text">Kirim Teks</span>
                     </button>
                   </div>
                 </div>
@@ -165,7 +171,7 @@
 
           <div id="active-transfers-panel" class="panel hidden">
             <div class="panel-head">
-              <h2>Transfer Berlangsung</h2>
+              <h2 data-i18n="panel_active_transfers">Transfer Berlangsung</h2>
             </div>
             <div id="active-transfers-list" class="transfer-stack"></div>
           </div>
@@ -175,27 +181,27 @@
         <section id="view-history" class="view" aria-labelledby="history-heading">
           <div class="page-head page-head-row-mobile">
             <div>
-              <h1 id="history-heading">Riwayat Transfer</h1>
-              <p class="page-sub">Semua file dan teks yang pernah dikirim tersimpan di jaringan lokal ini hingga dihapus.</p>
+              <h1 id="history-heading" data-i18n="history_heading">Riwayat Transfer</h1>
+              <p class="page-sub" data-i18n="history_sub">Semua file dan teks yang pernah dikirim tersimpan di jaringan lokal ini hingga dihapus.</p>
             </div>
-            <button type="button" id="btn-clear-history" class="btn btn-danger-outline btn-compact-mobile" aria-label="Bersihkan semua riwayat" title="Bersihkan semua riwayat">
+            <button type="button" id="btn-clear-history" class="btn btn-danger-outline btn-compact-mobile" data-i18n-aria="btn_clear_history" aria-label="Bersihkan Semua" title="Bersihkan Semua">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
-              <span class="hide-mobile">Bersihkan Semua</span>
+              <span class="hide-mobile" data-i18n="btn_clear_history">Bersihkan Semua</span>
             </button>
           </div>
 
           <div class="filter-bar" role="tablist" aria-label="Saring riwayat transfer">
-            <button type="button" class="filter-tab active" data-filter="all" role="tab" aria-selected="true">Semua</button>
-            <button type="button" class="filter-tab" data-filter="file" role="tab" aria-selected="false">File</button>
-            <button type="button" class="filter-tab" data-filter="text" role="tab" aria-selected="false">Teks &amp; Tautan</button>
+            <button type="button" class="filter-tab active" data-filter="all" role="tab" aria-selected="true" data-i18n="filter_all">Semua</button>
+            <button type="button" class="filter-tab" data-filter="file" role="tab" aria-selected="false" data-i18n="filter_file">File</button>
+            <button type="button" class="filter-tab" data-filter="text" role="tab" aria-selected="false" data-i18n="filter_text">Teks &amp; Tautan</button>
           </div>
 
-          <div id="history-loading" class="state-box hidden">Memuat riwayat transfer dari penyimpanan lokal...</div>
+          <div id="history-loading" class="state-box hidden" data-i18n="history_loading">Memuat riwayat transfer dari penyimpanan lokal...</div>
           <div id="history-error" class="state-box error hidden"></div>
           <div id="history-empty" class="state-box hidden">
-            <p class="state-title">Belum ada riwayat transfer</p>
-            <p class="state-desc">Buka menu Kirim &amp; Radar untuk mulai mengirim file atau tautan ke perangkat lain.</p>
-            <button type="button" class="btn btn-primary" data-jump-view="radar">Kirim File Pertama</button>
+            <p class="state-title" data-i18n="history_empty_title">Belum ada riwayat transfer</p>
+            <p class="state-desc" data-i18n="history_empty_desc">Buka menu Kirim &amp; Radar untuk mulai mengirim file atau tautan ke perangkat lain.</p>
+            <button type="button" class="btn btn-primary" data-jump-view="radar" data-i18n="btn_first_transfer">Kirim File Pertama</button>
           </div>
           <div id="history-list" class="history-list"></div>
         </section>
@@ -204,24 +210,24 @@
         <section id="view-connect" class="view" aria-labelledby="connect-heading">
           <div class="page-head">
             <div>
-              <h1 id="connect-heading">Hubungkan Perangkat &amp; Pengaturan</h1>
-              <p class="page-sub">Pindai kode QR dari kamera HP di Wi-Fi yang sama untuk langsung membuka Snabby.</p>
+              <h1 id="connect-heading" data-i18n="connect_heading">Hubungkan Perangkat &amp; Pengaturan</h1>
+              <p class="page-sub" data-i18n="connect_sub">Pindai kode QR dari kamera HP di Wi-Fi yang sama untuk langsung membuka Snabby.</p>
             </div>
           </div>
 
           <div class="connect-grid">
             <div class="panel">
               <div class="panel-head">
-                <h2>Pindai dari HP atau Laptop Lain</h2>
+                <h2 data-i18n="panel_scan_qr">Pindai dari HP atau Laptop Lain</h2>
               </div>
               <div class="qr-box">
-                <div id="connect-qr-svg" class="qr-frame" aria-label="Kode QR alamat Snabby">Memuat QR...</div>
+                <div id="connect-qr-svg" class="qr-frame" aria-label="Kode QR alamat Snabby">...</div>
                 <div class="qr-meta">
                   <div class="field-group">
-                    <label>Alamat Jaringan Utama</label>
+                    <label data-i18n="primary_url_label">Alamat Jaringan Utama</label>
                     <div class="copy-row">
-                      <span id="connect-primary-url" class="copy-value">Memuat...</span>
-                      <button type="button" id="btn-copy-url" class="btn btn-icon" aria-label="Salin alamat jaringan" title="Salin alamat jaringan">
+                      <span id="connect-primary-url" class="copy-value">...</span>
+                      <button type="button" id="btn-copy-url" class="btn btn-icon" data-i18n-aria="aria_copy_url" aria-label="Salin alamat jaringan" title="Salin alamat jaringan">
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
                       </button>
                     </div>
@@ -231,11 +237,11 @@
               </div>
 
               <div class="guide-box">
-                <h3>Cara Menghubungkan</h3>
+                <h3 data-i18n="guide_title">Cara Menghubungkan</h3>
                 <ol class="guide-list">
-                  <li>Pastikan HP dan komputer terhubung ke jaringan Wi-Fi atau hotspot yang sama.</li>
-                  <li>Pindai kode QR di atas menggunakan kamera HP, atau ketik alamat jaringan di browser.</li>
-                  <li>Perangkat akan otomatis muncul di daftar Radar dan siap menerima file tanpa install aplikasi.</li>
+                  <li data-i18n="guide_step_1">Pastikan HP dan komputer terhubung ke jaringan Wi-Fi atau hotspot yang sama.</li>
+                  <li data-i18n="guide_step_2">Pindai kode QR di atas menggunakan kamera HP, atau ketik alamat jaringan di browser.</li>
+                  <li data-i18n="guide_step_3">Perangkat akan otomatis muncul di daftar Radar dan siap menerima file tanpa install aplikasi.</li>
                 </ol>
               </div>
             </div>
@@ -243,34 +249,34 @@
             <div class="settings-col">
               <div class="panel">
                 <div class="panel-head">
-                  <h2>Identitas Perangkat Ini</h2>
+                  <h2 data-i18n="panel_identity">Identitas Perangkat Ini</h2>
                 </div>
                 <form id="device-name-form" class="form-stack" novalidate>
                   <div class="field-group">
-                    <label for="device-name-input">Nama Perangkat</label>
-                    <span class="field-hint">Nama yang tampil di radar perangkat lain</span>
+                    <label for="device-name-input" data-i18n="device_name_label">Nama Perangkat</label>
+                    <span class="field-hint" data-i18n="device_name_hint">Nama yang tampil di radar perangkat lain</span>
                     <input id="device-name-input" type="text" maxlength="48" required />
                   </div>
-                  <button type="submit" class="btn btn-primary">Simpan Nama</button>
+                  <button type="submit" class="btn btn-primary" data-i18n="btn_save_name">Simpan Nama</button>
                 </form>
               </div>
 
               <div class="panel">
                 <div class="panel-head">
-                  <h2>Otomatisasi Penerimaan</h2>
+                  <h2 data-i18n="panel_automation">Otomatisasi Penerimaan</h2>
                 </div>
                 <div class="toggle-list">
                   <label class="toggle-row">
                     <div>
-                      <div class="toggle-title">Terima file otomatis</div>
-                      <div class="toggle-desc">Langsung menerima kiriman tanpa dialog konfirmasi.</div>
+                      <div class="toggle-title" data-i18n="auto_accept_title">Terima file otomatis</div>
+                      <div class="toggle-desc" data-i18n="auto_accept_desc">Langsung menerima kiriman tanpa dialog konfirmasi.</div>
                     </div>
                     <input type="checkbox" id="toggle-auto-accept" />
                   </label>
                   <label class="toggle-row">
                     <div>
-                      <div class="toggle-title">Unduh otomatis saat selesai</div>
-                      <div class="toggle-desc">Browser langsung menyimpan file begitu transfer selesai.</div>
+                      <div class="toggle-title" data-i18n="auto_download_title">Unduh otomatis saat selesai</div>
+                      <div class="toggle-desc" data-i18n="auto_download_desc">Browser langsung menyimpan file begitu transfer selesai.</div>
                     </div>
                     <input type="checkbox" id="toggle-auto-download" />
                   </label>
@@ -279,18 +285,18 @@
 
               <div class="panel">
                 <div class="panel-head">
-                  <h2>PIN Keamanan Ruangan</h2>
-                  <span id="pin-status-badge" class="status-pill">Nonaktif</span>
+                  <h2 data-i18n="panel_pin">PIN Keamanan Ruangan</h2>
+                  <span id="pin-status-badge" class="status-pill" data-i18n="pin_off">Nonaktif</span>
                 </div>
                 <form id="pin-settings-form" class="form-stack" novalidate>
                   <div class="field-group">
-                    <label for="pin-set-input">PIN 4 Angka</label>
-                    <span class="field-hint">Isi 4 angka untuk membatasi perangkat di Wi-Fi</span>
+                    <label for="pin-set-input" data-i18n="pin_set_label">PIN 4 Angka</label>
+                    <span class="field-hint" data-i18n="pin_set_hint">Isi 4 angka untuk membatasi perangkat di Wi-Fi</span>
                     <input id="pin-set-input" type="password" inputmode="numeric" maxlength="4" autocomplete="new-password" />
                   </div>
                   <div class="btn-row">
-                    <button type="submit" class="btn btn-primary">Aktifkan PIN</button>
-                    <button type="button" id="btn-disable-pin" class="btn btn-secondary hidden">Matikan PIN</button>
+                    <button type="submit" class="btn btn-primary" data-i18n="btn_enable_pin">Aktifkan PIN</button>
+                    <button type="button" id="btn-disable-pin" class="btn btn-secondary hidden" data-i18n="btn_disable_pin">Matikan PIN</button>
                   </div>
                 </form>
               </div>
@@ -303,15 +309,15 @@
     <nav class="mobile-nav" aria-label="Navigasi bawah">
       <button type="button" class="mobile-nav-item active" data-view="radar">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
-        <span>Radar</span>
+        <span data-i18n="nav_radar_short">Radar</span>
       </button>
       <button type="button" class="mobile-nav-item" data-view="history">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-        <span>Riwayat</span>
+        <span data-i18n="nav_history_short">Riwayat</span>
       </button>
       <button type="button" class="mobile-nav-item" data-view="connect">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/></svg>
-        <span>Hubungkan</span>
+        <span data-i18n="nav_connect_short">Hubungkan</span>
       </button>
     </nav>
   </div>
@@ -320,13 +326,13 @@
   <dialog id="incoming-dialog" class="modal" aria-labelledby="incoming-title">
     <div class="modal-box">
       <div class="modal-head">
-        <h2 id="incoming-title">File Masuk</h2>
+        <h2 id="incoming-title" data-i18n="modal_incoming_title">File Masuk</h2>
       </div>
       <p id="incoming-sender" class="modal-sub"></p>
       <ul id="incoming-file-list" class="incoming-list"></ul>
       <div class="modal-actions">
-        <button type="button" id="btn-reject-incoming" class="btn btn-secondary">Tolak</button>
-        <button type="button" id="btn-accept-incoming" class="btn btn-primary">Terima File</button>
+        <button type="button" id="btn-reject-incoming" class="btn btn-secondary" data-i18n="btn_reject">Tolak</button>
+        <button type="button" id="btn-accept-incoming" class="btn btn-primary" data-i18n="btn_accept">Terima File</button>
       </div>
     </div>
   </dialog>
@@ -335,16 +341,16 @@
   <dialog id="qr-dialog" class="modal" aria-labelledby="qr-modal-title">
     <div class="modal-box modal-qr">
       <div class="modal-head">
-        <h2 id="qr-modal-title">Hubungkan Perangkat Lain</h2>
-        <button type="button" id="btn-close-qr" class="btn btn-icon btn-ghost" aria-label="Tutup dialog" title="Tutup">
+        <h2 id="qr-modal-title" data-i18n="modal_qr_title">Hubungkan Perangkat Lain</h2>
+        <button type="button" id="btn-close-qr" class="btn btn-icon btn-ghost" data-i18n-aria="aria_close" aria-label="Tutup" title="Tutup">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
-      <p class="modal-sub">Pindai kode QR ini dari HP di Wi-Fi yang sama.</p>
+      <p class="modal-sub" data-i18n="modal_qr_sub">Pindai kode QR ini dari HP di Wi-Fi yang sama.</p>
       <div id="modal-qr-svg" class="qr-frame center"></div>
       <div class="copy-row">
         <span id="modal-qr-url" class="copy-value"></span>
-        <button type="button" id="btn-modal-copy-url" class="btn btn-icon" aria-label="Salin alamat jaringan" title="Salin alamat jaringan">
+        <button type="button" id="btn-modal-copy-url" class="btn btn-icon" data-i18n-aria="aria_copy_url" aria-label="Salin alamat jaringan" title="Salin alamat jaringan">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
         </button>
       </div>
@@ -353,6 +359,7 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
+  <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

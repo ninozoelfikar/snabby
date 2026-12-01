@@ -1,19 +1,24 @@
 (() => {
+  const i18n = window.snabbyI18n;
+  const t = (key, vars) => i18n.t(key, vars);
+
   const state = {
     deviceId: getOrCreateDeviceId(),
     deviceName: getOrCreateDeviceName(),
     deviceType: detectDeviceType(),
     ws: null,
+    wsConnected: false,
     reconnectTimer: null,
     peers: [],
     selectedTargetId: 'broadcast',
     stagedFiles: [],
-    pendingBatches: new Map(), // batchId -> [{ id, file }]
-    activeTransfers: new Map(), // id -> { id, filename, percent, speedBps, status }
+    pendingBatches: new Map(),
+    activeTransfers: new Map(),
     incomingOffer: null,
     history: [],
     historyFilter: 'all',
     network: null,
+    pinEnabled: false,
     autoAccept: localStorage.getItem('snabby_auto_accept') === '1',
     autoDownload: localStorage.getItem('snabby_auto_download') !== '0',
     downloadQueue: [],
@@ -42,6 +47,7 @@
     stagedList: document.getElementById('staged-list'),
     btnClearStaged: document.getElementById('btn-clear-staged'),
     btnSendFiles: document.getElementById('btn-send-files'),
+    btnSendFilesLabel: document.getElementById('btn-send-files-label'),
     textSendForm: document.getElementById('text-send-form'),
     quickTextInput: document.getElementById('quick-text-input'),
     activeTransfersPanel: document.getElementById('active-transfers-panel'),
@@ -79,6 +85,8 @@
     btnModalCopyUrl: document.getElementById('btn-modal-copy-url'),
     btnThemeToggle: document.getElementById('btn-theme-toggle'),
     btnMobileTheme: document.getElementById('btn-mobile-theme'),
+    btnLangToggle: document.getElementById('btn-lang-toggle'),
+    btnMobileLang: document.getElementById('btn-mobile-lang'),
     iconMoon: document.getElementById('icon-moon'),
     iconSun: document.getElementById('icon-sun'),
     btnRefreshPeers: document.getElementById('btn-refresh-peers'),
@@ -88,7 +96,7 @@
   function getOrCreateDeviceId() {
     let id = localStorage.getItem('snabby_device_id');
     if (!id) {
-      id = (crypto.randomUUID ? crypto.randomUUID() : `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+      id = crypto.randomUUID ? crypto.randomUUID() : `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`;
       localStorage.setItem('snabby_device_id', id);
     }
     return id;
@@ -105,13 +113,13 @@
     const saved = localStorage.getItem('snabby_device_name');
     if (saved) return saved;
     const ua = navigator.userAgent || '';
-    let label = 'Komputer';
-    if (/Android/i.test(ua)) label = 'HP Android';
+    let label = 'Desktop';
+    if (/Android/i.test(ua)) label = 'Android';
     else if (/iPhone/i.test(ua)) label = 'iPhone';
     else if (/iPad/i.test(ua)) label = 'iPad';
-    else if (/Windows/i.test(ua)) label = 'PC Windows';
+    else if (/Windows/i.test(ua)) label = 'Windows PC';
     else if (/Mac OS X/i.test(ua)) label = 'Mac';
-    else if (/Linux/i.test(ua)) label = 'PC Linux';
+    else if (/Linux/i.test(ua)) label = 'Linux PC';
     const suffix = Math.floor(10 + Math.random() * 89);
     const name = `${label} ${suffix}`;
     localStorage.setItem('snabby_device_name', name);
@@ -137,7 +145,8 @@
 
   function formatTime(ts) {
     if (!ts) return '';
-    return new Date(ts).toLocaleString('id-ID', {
+    const locale = i18n.getLang() === 'en' ? 'en-US' : 'id-ID';
+    return new Date(ts).toLocaleString(locale, {
       day: '2-digit',
       month: 'short',
       hour: '2-digit',
@@ -153,7 +162,7 @@
     setTimeout(() => el.remove(), 3500);
   }
 
-  async function copyText(text, successMsg = 'Tersalin ke papan klip') {
+  async function copyText(text, successMsg = t('toast_copied')) {
     try {
       if (navigator.clipboard && window.isSecureContext) {
         await navigator.clipboard.writeText(text);
@@ -169,7 +178,7 @@
       }
       showToast(successMsg);
     } catch {
-      showToast('Gagal menyalin teks.', true);
+      showToast(t('toast_copy_fail'), true);
     }
   }
 
@@ -220,19 +229,19 @@
     }
 
     const totalOnline = Math.max(1, state.peers.length);
-    els.peerCountLabel.textContent = `${totalOnline} perangkat aktif`;
+    els.peerCountLabel.textContent = t('peer_count', { n: totalOnline });
 
     const cards = [
       {
         id: 'broadcast',
-        name: 'Semua Perangkat (Ruang Bersama)',
-        meta: 'Langsung tersedia di Riwayat untuk diunduh perangkat mana saja',
+        name: t('broadcast_name'),
+        meta: t('broadcast_meta'),
         type: 'broadcast',
       },
       ...others.map((p) => ({
         id: p.id,
         name: p.name,
-        meta: `Terhubung di ${p.ip}`,
+        meta: t('peer_connected_ip', { ip: p.ip }),
         type: p.type,
       })),
     ];
@@ -254,7 +263,7 @@
       .join('');
 
     const currentTarget = cards.find((c) => c.id === state.selectedTargetId) || cards[0];
-    els.selectedTargetPill.textContent = `Tujuan: ${currentTarget.name}`;
+    els.selectedTargetPill.textContent = t('target_prefix', { name: currentTarget.name });
   }
 
   function renderStagedFiles() {
@@ -264,48 +273,22 @@
     }
     els.stagedFilesWrap.classList.remove('hidden');
     const totalBytes = state.stagedFiles.reduce((acc, f) => acc + f.size, 0);
-    els.stagedSummary.textContent = `${state.stagedFiles.length} file siap dikirim (${formatBytes(totalBytes)})`;
+    els.stagedSummary.textContent = t('staged_summary', {
+      n: state.stagedFiles.length,
+      size: formatBytes(totalBytes),
+    });
     els.stagedList.innerHTML = state.stagedFiles
       .map(
         (f, idx) => `
           <li class="staged-item">
             <span class="staged-name">${escapeHtml(f.name)}</span>
             <span class="staged-size">${formatBytes(f.size)}</span>
-            <button type="button" class="btn btn-icon btn-icon-sm danger" data-remove-staged="${idx}" aria-label="Hapus ${escapeHtml(f.name)}" title="Hapus file">
+            <button type="button" class="btn btn-icon btn-icon-sm danger" data-remove-staged="${idx}" aria-label="${escapeHtml(t('aria_delete'))} ${escapeHtml(f.name)}" title="${escapeHtml(t('aria_delete'))}">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
             </button>
           </li>
         `
       )
-      .join('');
-  }
-
-  function renderActiveTransfers() {
-    const items = Array.from(state.activeTransfers.values());
-    if (items.length === 0) {
-      els.activeTransfersPanel.classList.add('hidden');
-      return;
-    }
-    els.activeTransfersPanel.classList.remove('hidden');
-    els.activeTransfersList.innerHTML = items
-      .map((t) => {
-        const isDone = t.status === 'completed';
-        const speedText = !isDone && t.speedBps > 0 ? ` (${formatBytes(t.speedBps)}/dtk)` : '';
-        const statusMarkup = isDone
-          ? `<span class="status-inline done" aria-label="Selesai" title="Selesai">${statusIconSvg('completed')}<span class="hide-mobile">Selesai</span></span>`
-          : `${escapeHtml(`${t.percent}%${speedText}`)}`;
-        return `
-          <div class="transfer-row">
-            <div class="transfer-row-top">
-              <div class="transfer-title">${escapeHtml(t.filename)}</div>
-              <div class="transfer-stats">${statusMarkup}</div>
-            </div>
-            <div class="progress-track">
-              <div class="progress-fill${isDone ? ' done' : ''}" style="width:${t.percent}%"></div>
-            </div>
-          </div>
-        `;
-      })
       .join('');
   }
 
@@ -323,16 +306,37 @@
   }
 
   function statusLabel(status) {
-    const map = {
-      completed: 'Selesai',
-      uploading: 'Mengirim',
-      accepted: 'Diterima',
-      pending: 'Menunggu',
-      rejected: 'Ditolak',
-      cancelled: 'Dibatalkan',
-      failed: 'Gagal',
-    };
-    return map[status] || status;
+    return t(`status_${status}`);
+  }
+
+  function renderActiveTransfers() {
+    const items = Array.from(state.activeTransfers.values());
+    if (items.length === 0) {
+      els.activeTransfersPanel.classList.add('hidden');
+      return;
+    }
+    els.activeTransfersPanel.classList.remove('hidden');
+    els.activeTransfersList.innerHTML = items
+      .map((item) => {
+        const isDone = item.status === 'completed';
+        const speedText = !isDone && item.speedBps > 0 ? ` (${formatBytes(item.speedBps)}/${t('unit_sec')})` : '';
+        const doneText = t('status_completed');
+        const statusMarkup = isDone
+          ? `<span class="status-inline done" aria-label="${escapeHtml(doneText)}" title="${escapeHtml(doneText)}">${statusIconSvg('completed')}<span class="hide-mobile">${escapeHtml(doneText)}</span></span>`
+          : `${escapeHtml(`${item.percent}%${speedText}`)}`;
+        return `
+          <div class="transfer-row">
+            <div class="transfer-row-top">
+              <div class="transfer-title">${escapeHtml(item.filename)}</div>
+              <div class="transfer-stats">${statusMarkup}</div>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill${isDone ? ' done' : ''}" style="width:${item.percent}%"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
   }
 
   function renderHistory() {
@@ -358,27 +362,28 @@
       .map((item) => {
         const isFile = item.kind === 'file';
         const isDone = item.status === 'completed';
+        const sLabel = statusLabel(item.status);
         const actionBtn = isFile
           ? isDone
-            ? `<a href="/api/transfers/${encodeURIComponent(item.id)}/download" class="btn btn-icon" aria-label="Unduh ${escapeHtml(item.filename)}" title="Unduh file"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>`
+            ? `<a href="/api/transfers/${encodeURIComponent(item.id)}/download" class="btn btn-icon" aria-label="${escapeHtml(t('aria_download'))} ${escapeHtml(item.filename)}" title="${escapeHtml(t('aria_download'))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>`
             : ''
-          : `<button type="button" class="btn btn-icon" data-copy-text="${escapeHtml(item.text_content || '')}" aria-label="Salin teks" title="Salin teks"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
+          : `<button type="button" class="btn btn-icon" data-copy-text="${escapeHtml(item.text_content || '')}" aria-label="${escapeHtml(t('aria_copy_text'))}" title="${escapeHtml(t('aria_copy_text'))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
 
         return `
           <article class="history-item">
             <div class="history-main">
-              <div class="history-name">${escapeHtml(isFile ? item.filename : 'Teks / Tautan')}</div>
+              <div class="history-name">${escapeHtml(isFile ? item.filename : t('text_item_title'))}</div>
               ${!isFile ? `<div class="history-text-preview">${escapeHtml(item.text_content || '')}</div>` : ''}
               <div class="history-meta">
-                <span>${escapeHtml(item.sender_name)} ke ${escapeHtml(item.receiver_name)}</span>
+                <span>${escapeHtml(t('meta_from_to', { from: item.sender_name, to: item.receiver_name }))}</span>
                 <span>${formatBytes(item.size_bytes)}</span>
                 <span>${formatTime(item.created_at)}</span>
-                <span class="status-pill ${escapeHtml(item.status)}" aria-label="${escapeHtml(statusLabel(item.status))}" title="${escapeHtml(statusLabel(item.status))}">${statusIconSvg(item.status)}<span class="hide-mobile">${escapeHtml(statusLabel(item.status))}</span></span>
+                <span class="status-pill ${escapeHtml(item.status)}" aria-label="${escapeHtml(sLabel)}" title="${escapeHtml(sLabel)}">${statusIconSvg(item.status)}<span class="hide-mobile">${escapeHtml(sLabel)}</span></span>
               </div>
             </div>
             <div class="history-actions">
               ${actionBtn}
-              <button type="button" class="btn btn-icon danger" data-delete-id="${escapeHtml(item.id)}" aria-label="Hapus riwayat" title="Hapus">
+              <button type="button" class="btn btn-icon danger" data-delete-id="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('aria_delete'))}" title="${escapeHtml(t('aria_delete'))}">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
               </button>
             </div>
@@ -386,6 +391,17 @@
         `;
       })
       .join('');
+  }
+
+  function renderExtraUrls() {
+    if (!state.network?.addresses || state.network.addresses.length <= 1) return;
+    els.extraUrlsWrap.classList.remove('hidden');
+    els.extraUrlsWrap.textContent = t('extra_urls_prefix', {
+      urls: state.network.addresses
+        .slice(1)
+        .map((a) => a.url)
+        .join(', '),
+    });
   }
 
   async function loadNetwork() {
@@ -400,21 +416,15 @@
       els.connectQrSvg.innerHTML = data.qrSvg;
       els.modalQrSvg.innerHTML = data.qrSvg;
       updatePinUi(data.pinEnabled);
-
-      if (data.addresses && data.addresses.length > 1) {
-        els.extraUrlsWrap.classList.remove('hidden');
-        els.extraUrlsWrap.textContent = `Alamat cadangan: ${data.addresses
-          .slice(1)
-          .map((a) => a.url)
-          .join(', ')}`;
-      }
+      renderExtraUrls();
     } catch {
       els.sidebarLanUrl.textContent = location.origin;
     }
   }
 
   function updatePinUi(enabled) {
-    els.pinStatusBadge.textContent = enabled ? 'Aktif' : 'Nonaktif';
+    state.pinEnabled = Boolean(enabled);
+    els.pinStatusBadge.textContent = enabled ? t('pin_on') : t('pin_off');
     els.pinStatusBadge.classList.toggle('completed', enabled);
     els.btnDisablePin.classList.toggle('hidden', !enabled);
   }
@@ -424,12 +434,12 @@
     els.historyError.classList.add('hidden');
     try {
       const res = await fetch('/api/transfers');
-      if (!res.ok) throw new Error('Gagal memuat riwayat transfer.');
+      if (!res.ok) throw new Error('Failed to load history');
       const data = await res.json();
       state.history = data.transfers || [];
       renderHistory();
     } catch (err) {
-      els.historyError.textContent = err.message || 'Gagal memuat riwayat transfer.';
+      els.historyError.textContent = err.message;
       els.historyError.classList.remove('hidden');
     } finally {
       els.historyLoading.classList.add('hidden');
@@ -470,11 +480,11 @@
           renderActiveTransfers();
           resolve();
         } else {
-          reject(new Error('Gagal mengunggah file.'));
+          reject(new Error('Upload failed'));
         }
       };
 
-      xhr.onerror = () => reject(new Error('Koneksi jaringan terputus saat mengirim.'));
+      xhr.onerror = () => reject(new Error('Network disconnected'));
       xhr.send(file);
     });
   }
@@ -491,7 +501,7 @@
         showToast(`${item.file.name}: ${err.message}`, true);
       }
     }
-    showToast('Semua file selesai dikirim.');
+    showToast(t('toast_all_sent'));
     loadHistory();
   }
 
@@ -500,10 +510,10 @@
     const filesToSend = [...state.stagedFiles];
     const targetPeer = state.peers.find((p) => p.id === state.selectedTargetId);
     const receiverId = targetPeer ? targetPeer.id : 'broadcast';
-    const receiverName = targetPeer ? targetPeer.name : 'Semua Perangkat';
+    const receiverName = targetPeer ? targetPeer.name : t('broadcast_short');
 
     els.btnSendFiles.disabled = true;
-    els.btnSendFiles.textContent = 'Menyiapkan transfer...';
+    els.btnSendFilesLabel.textContent = t('btn_preparing');
 
     try {
       const res = await fetch('/api/transfers/init', {
@@ -519,7 +529,7 @@
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Gagal memulai pengiriman.');
+      if (!res.ok) throw new Error(data.error || 'Transfer failed');
 
       const queue = data.transfers.map((rec, idx) => ({ id: rec.id, file: filesToSend[idx] }));
       state.pendingBatches.set(data.batchId, queue);
@@ -529,13 +539,13 @@
       if (data.autoAccepted) {
         await startBatchUpload(data.batchId);
       } else {
-        showToast(`Menunggu persetujuan dari ${receiverName}...`);
+        showToast(t('toast_waiting_accept', { name: receiverName }));
       }
     } catch (err) {
-      showToast(err.message || 'Gagal mengirim file.', true);
+      showToast(err.message, true);
     } finally {
       els.btnSendFiles.disabled = false;
-      els.btnSendFiles.textContent = 'Kirim Sekarang';
+      els.btnSendFilesLabel.textContent = t('btn_send_now');
     }
   }
 
@@ -553,7 +563,7 @@
         transferIds: offer.files.map((f) => f.id),
       })
     );
-    showToast(accepted ? 'Menerima file masuk...' : 'Permintaan file ditolak.');
+    showToast(accepted ? t('toast_accepting') : t('toast_rejected_by_you'));
   }
 
   function processDownloadQueue() {
@@ -578,6 +588,10 @@
     processDownloadQueue();
   }
 
+  function syncConnectionLabel() {
+    els.connLabel.textContent = state.wsConnected ? t('conn_online') : t('conn_reconnecting');
+  }
+
   function connectWs() {
     if (state.ws && state.ws.readyState <= 1) return;
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -585,8 +599,9 @@
     state.ws = ws;
 
     ws.onopen = () => {
+      state.wsConnected = true;
       els.connDot.className = 'status-dot online';
-      els.connLabel.textContent = 'Terhubung ke LAN';
+      els.connLabel.textContent = t('conn_online');
       ws.send(
         JSON.stringify({
           type: 'register',
@@ -619,7 +634,11 @@
         }
         state.incomingOffer = msg;
         const total = msg.files.reduce((sum, f) => sum + (f.size_bytes || 0), 0);
-        els.incomingSender.textContent = `${msg.senderName} ingin mengirim ${msg.files.length} file (${formatBytes(total)}).`;
+        els.incomingSender.textContent = t('modal_incoming_sender', {
+          sender: msg.senderName,
+          n: msg.files.length,
+          size: formatBytes(total),
+        });
         els.incomingFileList.innerHTML = msg.files
           .map((f) => `<li><span>${escapeHtml(f.filename)}</span><span>${formatBytes(f.size_bytes)}</span></li>`)
           .join('');
@@ -632,7 +651,7 @@
           startBatchUpload(msg.batchId);
         } else {
           state.pendingBatches.delete(msg.batchId);
-          showToast('Permintaan transfer ditolak oleh penerima.', true);
+          showToast(t('toast_rejected_by_peer'), true);
           loadHistory();
         }
         return;
@@ -651,22 +670,22 @@
       }
 
       if (msg.type === 'transfer:completed') {
-        const t = msg.transfer;
-        state.activeTransfers.set(t.id, {
-          id: t.id,
-          filename: t.filename,
+        const rec = msg.transfer;
+        state.activeTransfers.set(rec.id, {
+          id: rec.id,
+          filename: rec.filename,
           percent: 100,
           speedBps: 0,
           status: 'completed',
         });
         renderActiveTransfers();
         loadHistory();
-        if (t.sender_id !== state.deviceId && (t.receiver_id === state.deviceId || t.receiver_id === 'broadcast')) {
+        if (rec.sender_id !== state.deviceId && (rec.receiver_id === state.deviceId || rec.receiver_id === 'broadcast')) {
           if (state.autoDownload) {
-            showToast(`Mengunduh otomatis: ${t.filename}`);
-            triggerDownload(t.id, t.filename);
+            showToast(t('toast_auto_downloading', { name: rec.filename }));
+            triggerDownload(rec.id, rec.filename);
           } else {
-            showToast(`File diterima: ${t.filename}`);
+            showToast(t('toast_file_received', { name: rec.filename }));
           }
         }
         return;
@@ -675,7 +694,7 @@
       if (msg.type === 'transfer:text') {
         loadHistory();
         if (msg.transfer.sender_id !== state.deviceId) {
-          showToast(`Teks masuk dari ${msg.transfer.sender_name}`);
+          showToast(t('toast_text_received', { name: msg.transfer.sender_name }));
         }
         return;
       }
@@ -691,11 +710,22 @@
     };
 
     ws.onclose = () => {
+      state.wsConnected = false;
       els.connDot.className = 'status-dot offline';
-      els.connLabel.textContent = 'Menyambung ulang...';
+      els.connLabel.textContent = t('conn_reconnecting');
       clearTimeout(state.reconnectTimer);
       state.reconnectTimer = setTimeout(connectWs, 2500);
     };
+  }
+
+  function refreshAllDynamicText() {
+    syncConnectionLabel();
+    renderPeers();
+    renderStagedFiles();
+    renderActiveTransfers();
+    renderHistory();
+    renderExtraUrls();
+    updatePinUi(state.pinEnabled);
   }
 
   function bindEvents() {
@@ -710,6 +740,10 @@
     els.btnThemeToggle.addEventListener('click', toggleTheme);
     els.btnMobileTheme.addEventListener('click', toggleTheme);
 
+    els.btnLangToggle.addEventListener('click', () => i18n.toggleLang());
+    els.btnMobileLang.addEventListener('click', () => i18n.toggleLang());
+    window.addEventListener('snabby:lang-changed', refreshAllDynamicText);
+
     const openQr = () => els.qrDialog.showModal();
     els.btnOpenQr.addEventListener('click', openQr);
     els.btnMobileQr.addEventListener('click', openQr);
@@ -719,10 +753,10 @@
     });
 
     els.btnCopyUrl.addEventListener('click', () => {
-      if (state.network?.primaryUrl) copyText(state.network.primaryUrl, 'Alamat jaringan disalin.');
+      if (state.network?.primaryUrl) copyText(state.network.primaryUrl, t('toast_url_copied'));
     });
     els.btnModalCopyUrl.addEventListener('click', () => {
-      if (state.network?.primaryUrl) copyText(state.network.primaryUrl, 'Alamat jaringan disalin.');
+      if (state.network?.primaryUrl) copyText(state.network.primaryUrl, t('toast_url_copied'));
     });
 
     els.peersList.addEventListener('click', (e) => {
@@ -742,7 +776,7 @@
             deviceType: state.deviceType,
           })
         );
-        showToast('Daftar perangkat disegarkan.');
+        showToast(t('toast_peers_refreshed'));
       }
     });
 
@@ -794,7 +828,7 @@
       e.preventDefault();
       const text = els.quickTextInput.value.trim();
       if (!text) {
-        showToast('Tulis atau tempel teks terlebih dahulu.', true);
+        showToast(t('toast_text_empty'), true);
         return;
       }
       const targetPeer = state.peers.find((p) => p.id === state.selectedTargetId);
@@ -808,13 +842,13 @@
             senderId: state.deviceId,
             senderName: state.deviceName,
             receiverId: targetPeer ? targetPeer.id : 'broadcast',
-            receiverName: targetPeer ? targetPeer.name : 'Semua Perangkat',
+            receiverName: targetPeer ? targetPeer.name : t('broadcast_short'),
           }),
         });
         const data = await res.json();
-        if (!res.ok) throw new Error(data.error || 'Gagal mengirim teks.');
+        if (!res.ok) throw new Error(data.error || 'Failed');
         els.quickTextInput.value = '';
-        showToast('Teks berhasil dikirim.');
+        showToast(t('toast_text_sent'));
         loadHistory();
       } catch (err) {
         showToast(err.message, true);
@@ -824,10 +858,10 @@
     els.filterTabs.forEach((tab) => {
       tab.addEventListener('click', () => {
         state.historyFilter = tab.dataset.filter;
-        els.filterTabs.forEach((t) => {
-          const active = t === tab;
-          t.classList.toggle('active', active);
-          t.setAttribute('aria-selected', String(active));
+        els.filterTabs.forEach((tb) => {
+          const active = tb === tab;
+          tb.classList.toggle('active', active);
+          tb.setAttribute('aria-selected', String(active));
         });
         renderHistory();
       });
@@ -836,7 +870,7 @@
     els.historyList.addEventListener('click', async (e) => {
       const copyBtn = e.target.closest('[data-copy-text]');
       if (copyBtn) {
-        copyText(copyBtn.dataset.copyText, 'Teks berhasil disalin.');
+        copyText(copyBtn.dataset.copyText, t('toast_text_copied'));
         return;
       }
       const delBtn = e.target.closest('[data-delete-id]');
@@ -844,7 +878,7 @@
         const id = delBtn.dataset.deleteId;
         const res = await fetch(`/api/transfers/${encodeURIComponent(id)}`, { method: 'DELETE' });
         if (res.ok) {
-          showToast('Item dihapus.');
+          showToast(t('toast_item_deleted'));
           loadHistory();
         }
       }
@@ -852,10 +886,10 @@
 
     els.btnClearHistory.addEventListener('click', async () => {
       if (state.history.length === 0) return;
-      if (!confirm('Hapus semua riwayat dan file tersimpan di Snabby?')) return;
+      if (!confirm(t('confirm_clear_history'))) return;
       const res = await fetch('/api/transfers', { method: 'DELETE' });
       if (res.ok) {
-        showToast('Semua riwayat berhasil dibersihkan.');
+        showToast(t('toast_history_cleared'));
         loadHistory();
       }
     });
@@ -864,7 +898,7 @@
       e.preventDefault();
       const name = els.deviceNameInput.value.trim();
       if (!name) {
-        showToast('Nama perangkat tidak boleh kosong.', true);
+        showToast(t('toast_name_empty'), true);
         return;
       }
       state.deviceName = name;
@@ -873,7 +907,7 @@
       if (state.ws && state.ws.readyState === 1) {
         state.ws.send(JSON.stringify({ type: 'rename', name }));
       }
-      showToast('Nama perangkat diperbarui.');
+      showToast(t('toast_name_saved'));
     });
 
     els.toggleAutoAccept.addEventListener('change', () => {
@@ -896,12 +930,12 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        showToast(data.error || 'Gagal menyimpan PIN.', true);
+        showToast(data.error || 'Failed', true);
         return;
       }
       els.pinSetInput.value = '';
       updatePinUi(true);
-      showToast('PIN ruangan diaktifkan.');
+      showToast(t('toast_pin_enabled'));
     });
 
     els.btnDisablePin.addEventListener('click', async () => {
@@ -912,7 +946,7 @@
       });
       if (res.ok) {
         updatePinUi(false);
-        showToast('PIN ruangan dinonaktifkan.');
+        showToast(t('toast_pin_disabled'));
       }
     });
 
@@ -930,7 +964,7 @@
       });
       const data = await res.json();
       if (!res.ok) {
-        els.pinVerifyError.textContent = data.error || 'PIN salah.';
+        els.pinVerifyError.textContent = data.error || 'PIN invalid';
         els.pinVerifyError.classList.remove('hidden');
         return;
       }
@@ -952,6 +986,7 @@
   }
 
   async function init() {
+    i18n.applyStaticTranslations();
     syncThemeIcons();
     bindEvents();
     try {
