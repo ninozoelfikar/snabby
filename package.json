@@ -1,0 +1,17 @@
+{
+  "name": "snabby",
+  "version": "1.0.0",
+  "description": "Snabby - Aplikasi Kirim File LAN Cepat Tanpa Install",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "qrcode": "^1.5.4",
+    "ws": "^8.23.1"
+  }
+}

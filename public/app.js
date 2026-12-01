@@ -1,0 +1,970 @@
+(() => {
+  const state = {
+    deviceId: getOrCreateDeviceId(),
+    deviceName: getOrCreateDeviceName(),
+    deviceType: detectDeviceType(),
+    ws: null,
+    reconnectTimer: null,
+    peers: [],
+    selectedTargetId: 'broadcast',
+    stagedFiles: [],
+    pendingBatches: new Map(), // batchId -> [{ id, file }]
+    activeTransfers: new Map(), // id -> { id, filename, percent, speedBps, status }
+    incomingOffer: null,
+    history: [],
+    historyFilter: 'all',
+    network: null,
+    autoAccept: localStorage.getItem('snabby_auto_accept') === '1',
+    autoDownload: localStorage.getItem('snabby_auto_download') !== '0',
+    downloadQueue: [],
+    downloadingNext: false,
+  };
+
+  const els = {
+    pinGate: document.getElementById('pin-gate'),
+    appShell: document.getElementById('app-shell'),
+    pinVerifyForm: document.getElementById('pin-verify-form'),
+    pinVerifyInput: document.getElementById('pin-verify-input'),
+    pinVerifyError: document.getElementById('pin-verify-error'),
+    navItems: document.querySelectorAll('[data-view]'),
+    views: document.querySelectorAll('.view'),
+    connDot: document.getElementById('conn-dot'),
+    connLabel: document.getElementById('conn-label'),
+    sidebarDeviceName: document.getElementById('sidebar-device-name'),
+    sidebarLanUrl: document.getElementById('sidebar-lan-url'),
+    peerCountLabel: document.getElementById('peer-count-label'),
+    peersList: document.getElementById('peers-list'),
+    selectedTargetPill: document.getElementById('selected-target-pill'),
+    dropzone: document.getElementById('dropzone'),
+    fileInput: document.getElementById('file-input'),
+    stagedFilesWrap: document.getElementById('staged-files-wrap'),
+    stagedSummary: document.getElementById('staged-summary'),
+    stagedList: document.getElementById('staged-list'),
+    btnClearStaged: document.getElementById('btn-clear-staged'),
+    btnSendFiles: document.getElementById('btn-send-files'),
+    textSendForm: document.getElementById('text-send-form'),
+    quickTextInput: document.getElementById('quick-text-input'),
+    activeTransfersPanel: document.getElementById('active-transfers-panel'),
+    activeTransfersList: document.getElementById('active-transfers-list'),
+    navHistoryCount: document.getElementById('nav-history-count'),
+    historyLoading: document.getElementById('history-loading'),
+    historyError: document.getElementById('history-error'),
+    historyEmpty: document.getElementById('history-empty'),
+    historyList: document.getElementById('history-list'),
+    filterTabs: document.querySelectorAll('.filter-tab'),
+    btnClearHistory: document.getElementById('btn-clear-history'),
+    connectQrSvg: document.getElementById('connect-qr-svg'),
+    connectPrimaryUrl: document.getElementById('connect-primary-url'),
+    extraUrlsWrap: document.getElementById('extra-urls-wrap'),
+    btnCopyUrl: document.getElementById('btn-copy-url'),
+    deviceNameForm: document.getElementById('device-name-form'),
+    deviceNameInput: document.getElementById('device-name-input'),
+    toggleAutoAccept: document.getElementById('toggle-auto-accept'),
+    toggleAutoDownload: document.getElementById('toggle-auto-download'),
+    pinStatusBadge: document.getElementById('pin-status-badge'),
+    pinSettingsForm: document.getElementById('pin-settings-form'),
+    pinSetInput: document.getElementById('pin-set-input'),
+    btnDisablePin: document.getElementById('btn-disable-pin'),
+    incomingDialog: document.getElementById('incoming-dialog'),
+    incomingSender: document.getElementById('incoming-sender'),
+    incomingFileList: document.getElementById('incoming-file-list'),
+    btnAcceptIncoming: document.getElementById('btn-accept-incoming'),
+    btnRejectIncoming: document.getElementById('btn-reject-incoming'),
+    qrDialog: document.getElementById('qr-dialog'),
+    modalQrSvg: document.getElementById('modal-qr-svg'),
+    modalQrUrl: document.getElementById('modal-qr-url'),
+    btnOpenQr: document.getElementById('btn-open-qr'),
+    btnMobileQr: document.getElementById('btn-mobile-qr'),
+    btnCloseQr: document.getElementById('btn-close-qr'),
+    btnModalCopyUrl: document.getElementById('btn-modal-copy-url'),
+    btnThemeToggle: document.getElementById('btn-theme-toggle'),
+    btnMobileTheme: document.getElementById('btn-mobile-theme'),
+    iconMoon: document.getElementById('icon-moon'),
+    iconSun: document.getElementById('icon-sun'),
+    btnRefreshPeers: document.getElementById('btn-refresh-peers'),
+    toastContainer: document.getElementById('toast-container'),
+  };
+
+  function getOrCreateDeviceId() {
+    let id = localStorage.getItem('snabby_device_id');
+    if (!id) {
+      id = (crypto.randomUUID ? crypto.randomUUID() : `dev-${Date.now()}-${Math.random().toString(16).slice(2)}`);
+      localStorage.setItem('snabby_device_id', id);
+    }
+    return id;
+  }
+
+  function detectDeviceType() {
+    const ua = navigator.userAgent || '';
+    if (/iPad|Tablet/i.test(ua)) return 'tablet';
+    if (/Android|iPhone|iPod|Mobile/i.test(ua)) return 'phone';
+    return 'desktop';
+  }
+
+  function getOrCreateDeviceName() {
+    const saved = localStorage.getItem('snabby_device_name');
+    if (saved) return saved;
+    const ua = navigator.userAgent || '';
+    let label = 'Komputer';
+    if (/Android/i.test(ua)) label = 'HP Android';
+    else if (/iPhone/i.test(ua)) label = 'iPhone';
+    else if (/iPad/i.test(ua)) label = 'iPad';
+    else if (/Windows/i.test(ua)) label = 'PC Windows';
+    else if (/Mac OS X/i.test(ua)) label = 'Mac';
+    else if (/Linux/i.test(ua)) label = 'PC Linux';
+    const suffix = Math.floor(10 + Math.random() * 89);
+    const name = `${label} ${suffix}`;
+    localStorage.setItem('snabby_device_name', name);
+    return name;
+  }
+
+  function escapeHtml(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function formatBytes(bytes) {
+    const n = Number(bytes) || 0;
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+  }
+
+  function formatTime(ts) {
+    if (!ts) return '';
+    return new Date(ts).toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  }
+
+  function showToast(message, isError = false) {
+    const el = document.createElement('div');
+    el.className = `toast${isError ? ' error' : ''}`;
+    el.textContent = message;
+    els.toastContainer.appendChild(el);
+    setTimeout(() => el.remove(), 3500);
+  }
+
+  async function copyText(text, successMsg = 'Tersalin ke papan klip') {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      showToast(successMsg);
+    } catch {
+      showToast('Gagal menyalin teks.', true);
+    }
+  }
+
+  function syncThemeIcons() {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    els.iconMoon.classList.toggle('hidden', isDark);
+    els.iconSun.classList.toggle('hidden', !isDark);
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) metaTheme.setAttribute('content', isDark ? '#151226' : '#fff4dc');
+  }
+
+  function toggleTheme() {
+    const cur = document.documentElement.getAttribute('data-theme');
+    const next = cur === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', next);
+    localStorage.setItem('snabby_theme', next);
+    syncThemeIcons();
+  }
+
+  function switchView(viewName) {
+    els.views.forEach((v) => v.classList.toggle('active', v.id === `view-${viewName}`));
+    els.navItems.forEach((btn) => {
+      const active = btn.dataset.view === viewName;
+      btn.classList.toggle('active', active);
+      if (active) btn.setAttribute('aria-current', 'page');
+      else btn.removeAttribute('aria-current');
+    });
+    if (viewName === 'history') loadHistory();
+  }
+
+  function deviceIconSvg(type) {
+    if (type === 'broadcast') {
+      return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49"/></svg>';
+    }
+    if (type === 'phone') {
+      return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="2" width="14" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>';
+    }
+    if (type === 'tablet') {
+      return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2" ry="2"/><line x1="12" y1="18" x2="12.01" y2="18"/></svg>';
+    }
+    return '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>';
+  }
+
+  function renderPeers() {
+    const others = state.peers.filter((p) => p.id !== state.deviceId);
+    if (state.selectedTargetId !== 'broadcast' && !others.some((p) => p.id === state.selectedTargetId)) {
+      state.selectedTargetId = 'broadcast';
+    }
+
+    const totalOnline = Math.max(1, state.peers.length);
+    els.peerCountLabel.textContent = `${totalOnline} perangkat aktif`;
+
+    const cards = [
+      {
+        id: 'broadcast',
+        name: 'Semua Perangkat (Ruang Bersama)',
+        meta: 'Langsung tersedia di Riwayat untuk diunduh perangkat mana saja',
+        type: 'broadcast',
+      },
+      ...others.map((p) => ({
+        id: p.id,
+        name: p.name,
+        meta: `Terhubung di ${p.ip}`,
+        type: p.type,
+      })),
+    ];
+
+    els.peersList.innerHTML = cards
+      .map((c) => {
+        const selected = state.selectedTargetId === c.id;
+        return `
+          <button type="button" class="peer-card${selected ? ' selected' : ''}" role="radio" aria-checked="${selected}" data-peer-id="${escapeHtml(c.id)}">
+            <span class="peer-icon" aria-hidden="true">${deviceIconSvg(c.type)}</span>
+            <span class="peer-info">
+              <div class="peer-name">${escapeHtml(c.name)}</div>
+              <div class="peer-meta">${escapeHtml(c.meta)}</div>
+            </span>
+            <span class="peer-check" aria-hidden="true"></span>
+          </button>
+        `;
+      })
+      .join('');
+
+    const currentTarget = cards.find((c) => c.id === state.selectedTargetId) || cards[0];
+    els.selectedTargetPill.textContent = `Tujuan: ${currentTarget.name}`;
+  }
+
+  function renderStagedFiles() {
+    if (state.stagedFiles.length === 0) {
+      els.stagedFilesWrap.classList.add('hidden');
+      return;
+    }
+    els.stagedFilesWrap.classList.remove('hidden');
+    const totalBytes = state.stagedFiles.reduce((acc, f) => acc + f.size, 0);
+    els.stagedSummary.textContent = `${state.stagedFiles.length} file siap dikirim (${formatBytes(totalBytes)})`;
+    els.stagedList.innerHTML = state.stagedFiles
+      .map(
+        (f, idx) => `
+          <li class="staged-item">
+            <span class="staged-name">${escapeHtml(f.name)}</span>
+            <span class="staged-size">${formatBytes(f.size)}</span>
+            <button type="button" class="btn btn-icon btn-icon-sm danger" data-remove-staged="${idx}" aria-label="Hapus ${escapeHtml(f.name)}" title="Hapus file">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+            </button>
+          </li>
+        `
+      )
+      .join('');
+  }
+
+  function renderActiveTransfers() {
+    const items = Array.from(state.activeTransfers.values());
+    if (items.length === 0) {
+      els.activeTransfersPanel.classList.add('hidden');
+      return;
+    }
+    els.activeTransfersPanel.classList.remove('hidden');
+    els.activeTransfersList.innerHTML = items
+      .map((t) => {
+        const isDone = t.status === 'completed';
+        const speedText = !isDone && t.speedBps > 0 ? ` (${formatBytes(t.speedBps)}/dtk)` : '';
+        const statusMarkup = isDone
+          ? `<span class="status-inline done" aria-label="Selesai" title="Selesai">${statusIconSvg('completed')}<span class="hide-mobile">Selesai</span></span>`
+          : `${escapeHtml(`${t.percent}%${speedText}`)}`;
+        return `
+          <div class="transfer-row">
+            <div class="transfer-row-top">
+              <div class="transfer-title">${escapeHtml(t.filename)}</div>
+              <div class="transfer-stats">${statusMarkup}</div>
+            </div>
+            <div class="progress-track">
+              <div class="progress-fill${isDone ? ' done' : ''}" style="width:${t.percent}%"></div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function statusIconSvg(status) {
+    if (status === 'completed' || status === 'accepted') {
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>';
+    }
+    if (status === 'failed' || status === 'rejected' || status === 'cancelled') {
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>';
+    }
+    if (status === 'uploading') {
+      return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="17 11 12 6 7 11"/><line x1="12" y1="6" x2="12" y2="18"/></svg>';
+    }
+    return '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>';
+  }
+
+  function statusLabel(status) {
+    const map = {
+      completed: 'Selesai',
+      uploading: 'Mengirim',
+      accepted: 'Diterima',
+      pending: 'Menunggu',
+      rejected: 'Ditolak',
+      cancelled: 'Dibatalkan',
+      failed: 'Gagal',
+    };
+    return map[status] || status;
+  }
+
+  function renderHistory() {
+    const filtered = state.history.filter((item) => {
+      if (state.historyFilter === 'all') return true;
+      return item.kind === state.historyFilter;
+    });
+
+    if (state.history.length > 0) {
+      els.navHistoryCount.textContent = String(state.history.length);
+      els.navHistoryCount.classList.remove('hidden');
+    } else {
+      els.navHistoryCount.classList.add('hidden');
+    }
+
+    els.historyEmpty.classList.toggle('hidden', filtered.length > 0);
+    if (filtered.length === 0) {
+      els.historyList.innerHTML = '';
+      return;
+    }
+
+    els.historyList.innerHTML = filtered
+      .map((item) => {
+        const isFile = item.kind === 'file';
+        const isDone = item.status === 'completed';
+        const actionBtn = isFile
+          ? isDone
+            ? `<a href="/api/transfers/${encodeURIComponent(item.id)}/download" class="btn btn-icon" aria-label="Unduh ${escapeHtml(item.filename)}" title="Unduh file"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg></a>`
+            : ''
+          : `<button type="button" class="btn btn-icon" data-copy-text="${escapeHtml(item.text_content || '')}" aria-label="Salin teks" title="Salin teks"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
+
+        return `
+          <article class="history-item">
+            <div class="history-main">
+              <div class="history-name">${escapeHtml(isFile ? item.filename : 'Teks / Tautan')}</div>
+              ${!isFile ? `<div class="history-text-preview">${escapeHtml(item.text_content || '')}</div>` : ''}
+              <div class="history-meta">
+                <span>${escapeHtml(item.sender_name)} ke ${escapeHtml(item.receiver_name)}</span>
+                <span>${formatBytes(item.size_bytes)}</span>
+                <span>${formatTime(item.created_at)}</span>
+                <span class="status-pill ${escapeHtml(item.status)}" aria-label="${escapeHtml(statusLabel(item.status))}" title="${escapeHtml(statusLabel(item.status))}">${statusIconSvg(item.status)}<span class="hide-mobile">${escapeHtml(statusLabel(item.status))}</span></span>
+              </div>
+            </div>
+            <div class="history-actions">
+              ${actionBtn}
+              <button type="button" class="btn btn-icon danger" data-delete-id="${escapeHtml(item.id)}" aria-label="Hapus riwayat" title="Hapus">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+              </button>
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  }
+
+  async function loadNetwork() {
+    try {
+      const res = await fetch('/api/network');
+      if (!res.ok) return;
+      const data = await res.json();
+      state.network = data;
+      els.sidebarLanUrl.textContent = data.primaryUrl;
+      els.connectPrimaryUrl.textContent = data.primaryUrl;
+      els.modalQrUrl.textContent = data.primaryUrl;
+      els.connectQrSvg.innerHTML = data.qrSvg;
+      els.modalQrSvg.innerHTML = data.qrSvg;
+      updatePinUi(data.pinEnabled);
+
+      if (data.addresses && data.addresses.length > 1) {
+        els.extraUrlsWrap.classList.remove('hidden');
+        els.extraUrlsWrap.textContent = `Alamat cadangan: ${data.addresses
+          .slice(1)
+          .map((a) => a.url)
+          .join(', ')}`;
+      }
+    } catch {
+      els.sidebarLanUrl.textContent = location.origin;
+    }
+  }
+
+  function updatePinUi(enabled) {
+    els.pinStatusBadge.textContent = enabled ? 'Aktif' : 'Nonaktif';
+    els.pinStatusBadge.classList.toggle('completed', enabled);
+    els.btnDisablePin.classList.toggle('hidden', !enabled);
+  }
+
+  async function loadHistory() {
+    els.historyLoading.classList.remove('hidden');
+    els.historyError.classList.add('hidden');
+    try {
+      const res = await fetch('/api/transfers');
+      if (!res.ok) throw new Error('Gagal memuat riwayat transfer.');
+      const data = await res.json();
+      state.history = data.transfers || [];
+      renderHistory();
+    } catch (err) {
+      els.historyError.textContent = err.message || 'Gagal memuat riwayat transfer.';
+      els.historyError.classList.remove('hidden');
+    } finally {
+      els.historyLoading.classList.add('hidden');
+    }
+  }
+
+  function uploadFileWithProgress(transferId, file) {
+    return new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const startedAt = Date.now();
+      xhr.open('POST', `/api/transfers/${encodeURIComponent(transferId)}/upload`);
+      xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+
+      xhr.upload.onprogress = (ev) => {
+        if (!ev.lengthComputable) return;
+        const elapsed = Math.max(0.05, (Date.now() - startedAt) / 1000);
+        const speedBps = Math.round(ev.loaded / elapsed);
+        const percent = Math.min(100, Math.round((ev.loaded / ev.total) * 100));
+        state.activeTransfers.set(transferId, {
+          id: transferId,
+          filename: file.name,
+          percent,
+          speedBps,
+          status: 'uploading',
+        });
+        renderActiveTransfers();
+      };
+
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) {
+          state.activeTransfers.set(transferId, {
+            id: transferId,
+            filename: file.name,
+            percent: 100,
+            speedBps: 0,
+            status: 'completed',
+          });
+          renderActiveTransfers();
+          resolve();
+        } else {
+          reject(new Error('Gagal mengunggah file.'));
+        }
+      };
+
+      xhr.onerror = () => reject(new Error('Koneksi jaringan terputus saat mengirim.'));
+      xhr.send(file);
+    });
+  }
+
+  async function startBatchUpload(batchId) {
+    const queue = state.pendingBatches.get(batchId);
+    if (!queue) return;
+    state.pendingBatches.delete(batchId);
+
+    for (const item of queue) {
+      try {
+        await uploadFileWithProgress(item.id, item.file);
+      } catch (err) {
+        showToast(`${item.file.name}: ${err.message}`, true);
+      }
+    }
+    showToast('Semua file selesai dikirim.');
+    loadHistory();
+  }
+
+  async function sendStagedFiles() {
+    if (state.stagedFiles.length === 0) return;
+    const filesToSend = [...state.stagedFiles];
+    const targetPeer = state.peers.find((p) => p.id === state.selectedTargetId);
+    const receiverId = targetPeer ? targetPeer.id : 'broadcast';
+    const receiverName = targetPeer ? targetPeer.name : 'Semua Perangkat';
+
+    els.btnSendFiles.disabled = true;
+    els.btnSendFiles.textContent = 'Menyiapkan transfer...';
+
+    try {
+      const res = await fetch('/api/transfers/init', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'file',
+          senderId: state.deviceId,
+          senderName: state.deviceName,
+          receiverId,
+          receiverName,
+          files: filesToSend.map((f) => ({ name: f.name, size: f.size, type: f.type })),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Gagal memulai pengiriman.');
+
+      const queue = data.transfers.map((rec, idx) => ({ id: rec.id, file: filesToSend[idx] }));
+      state.pendingBatches.set(data.batchId, queue);
+      state.stagedFiles = [];
+      renderStagedFiles();
+
+      if (data.autoAccepted) {
+        await startBatchUpload(data.batchId);
+      } else {
+        showToast(`Menunggu persetujuan dari ${receiverName}...`);
+      }
+    } catch (err) {
+      showToast(err.message || 'Gagal mengirim file.', true);
+    } finally {
+      els.btnSendFiles.disabled = false;
+      els.btnSendFiles.textContent = 'Kirim Sekarang';
+    }
+  }
+
+  function respondIncoming(accepted) {
+    if (!state.incomingOffer || !state.ws) return;
+    const offer = state.incomingOffer;
+    state.incomingOffer = null;
+    if (els.incomingDialog.open) els.incomingDialog.close();
+    state.ws.send(
+      JSON.stringify({
+        type: 'transfer:respond',
+        batchId: offer.batchId,
+        senderId: offer.senderId,
+        accepted,
+        transferIds: offer.files.map((f) => f.id),
+      })
+    );
+    showToast(accepted ? 'Menerima file masuk...' : 'Permintaan file ditolak.');
+  }
+
+  function processDownloadQueue() {
+    if (state.downloadingNext || state.downloadQueue.length === 0) return;
+    state.downloadingNext = true;
+    const item = state.downloadQueue.shift();
+    const a = document.createElement('a');
+    a.href = `/api/transfers/${encodeURIComponent(item.id)}/download`;
+    a.download = item.filename || '';
+    a.rel = 'noopener';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => {
+      state.downloadingNext = false;
+      processDownloadQueue();
+    }, 450);
+  }
+
+  function triggerDownload(transferId, filename = '') {
+    state.downloadQueue.push({ id: transferId, filename });
+    processDownloadQueue();
+  }
+
+  function connectWs() {
+    if (state.ws && state.ws.readyState <= 1) return;
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const ws = new WebSocket(`${proto}//${location.host}/ws`);
+    state.ws = ws;
+
+    ws.onopen = () => {
+      els.connDot.className = 'status-dot online';
+      els.connLabel.textContent = 'Terhubung ke LAN';
+      ws.send(
+        JSON.stringify({
+          type: 'register',
+          id: state.deviceId,
+          name: state.deviceName,
+          deviceType: state.deviceType,
+        })
+      );
+    };
+
+    ws.onmessage = (ev) => {
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+
+      if (msg.type === 'registered' || msg.type === 'peers:update') {
+        state.peers = msg.peers || [];
+        renderPeers();
+        return;
+      }
+
+      if (msg.type === 'transfer:offer') {
+        if (state.autoAccept) {
+          state.incomingOffer = msg;
+          respondIncoming(true);
+          return;
+        }
+        state.incomingOffer = msg;
+        const total = msg.files.reduce((sum, f) => sum + (f.size_bytes || 0), 0);
+        els.incomingSender.textContent = `${msg.senderName} ingin mengirim ${msg.files.length} file (${formatBytes(total)}).`;
+        els.incomingFileList.innerHTML = msg.files
+          .map((f) => `<li><span>${escapeHtml(f.filename)}</span><span>${formatBytes(f.size_bytes)}</span></li>`)
+          .join('');
+        els.incomingDialog.showModal();
+        return;
+      }
+
+      if (msg.type === 'transfer:response') {
+        if (msg.accepted) {
+          startBatchUpload(msg.batchId);
+        } else {
+          state.pendingBatches.delete(msg.batchId);
+          showToast('Permintaan transfer ditolak oleh penerima.', true);
+          loadHistory();
+        }
+        return;
+      }
+
+      if (msg.type === 'transfer:progress') {
+        state.activeTransfers.set(msg.id, {
+          id: msg.id,
+          filename: msg.filename,
+          percent: msg.percent,
+          speedBps: msg.speedBps,
+          status: 'uploading',
+        });
+        renderActiveTransfers();
+        return;
+      }
+
+      if (msg.type === 'transfer:completed') {
+        const t = msg.transfer;
+        state.activeTransfers.set(t.id, {
+          id: t.id,
+          filename: t.filename,
+          percent: 100,
+          speedBps: 0,
+          status: 'completed',
+        });
+        renderActiveTransfers();
+        loadHistory();
+        if (t.sender_id !== state.deviceId && (t.receiver_id === state.deviceId || t.receiver_id === 'broadcast')) {
+          if (state.autoDownload) {
+            showToast(`Mengunduh otomatis: ${t.filename}`);
+            triggerDownload(t.id, t.filename);
+          } else {
+            showToast(`File diterima: ${t.filename}`);
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'transfer:text') {
+        loadHistory();
+        if (msg.transfer.sender_id !== state.deviceId) {
+          showToast(`Teks masuk dari ${msg.transfer.sender_name}`);
+        }
+        return;
+      }
+
+      if (msg.type === 'transfer:deleted' || msg.type === 'transfer:cleared') {
+        loadHistory();
+        return;
+      }
+
+      if (msg.type === 'security:pin-changed') {
+        updatePinUi(msg.pinEnabled);
+      }
+    };
+
+    ws.onclose = () => {
+      els.connDot.className = 'status-dot offline';
+      els.connLabel.textContent = 'Menyambung ulang...';
+      clearTimeout(state.reconnectTimer);
+      state.reconnectTimer = setTimeout(connectWs, 2500);
+    };
+  }
+
+  function bindEvents() {
+    els.navItems.forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.dataset.view));
+    });
+
+    document.querySelectorAll('[data-jump-view]').forEach((btn) => {
+      btn.addEventListener('click', () => switchView(btn.dataset.jumpView));
+    });
+
+    els.btnThemeToggle.addEventListener('click', toggleTheme);
+    els.btnMobileTheme.addEventListener('click', toggleTheme);
+
+    const openQr = () => els.qrDialog.showModal();
+    els.btnOpenQr.addEventListener('click', openQr);
+    els.btnMobileQr.addEventListener('click', openQr);
+    els.btnCloseQr.addEventListener('click', () => els.qrDialog.close());
+    els.qrDialog.addEventListener('click', (e) => {
+      if (e.target === els.qrDialog) els.qrDialog.close();
+    });
+
+    els.btnCopyUrl.addEventListener('click', () => {
+      if (state.network?.primaryUrl) copyText(state.network.primaryUrl, 'Alamat jaringan disalin.');
+    });
+    els.btnModalCopyUrl.addEventListener('click', () => {
+      if (state.network?.primaryUrl) copyText(state.network.primaryUrl, 'Alamat jaringan disalin.');
+    });
+
+    els.peersList.addEventListener('click', (e) => {
+      const card = e.target.closest('[data-peer-id]');
+      if (!card) return;
+      state.selectedTargetId = card.dataset.peerId;
+      renderPeers();
+    });
+
+    els.btnRefreshPeers.addEventListener('click', () => {
+      if (state.ws && state.ws.readyState === 1) {
+        state.ws.send(
+          JSON.stringify({
+            type: 'register',
+            id: state.deviceId,
+            name: state.deviceName,
+            deviceType: state.deviceType,
+          })
+        );
+        showToast('Daftar perangkat disegarkan.');
+      }
+    });
+
+    els.dropzone.addEventListener('click', () => els.fileInput.click());
+    els.dropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        els.fileInput.click();
+      }
+    });
+
+    els.dropzone.addEventListener('dragover', (e) => {
+      e.preventDefault();
+      els.dropzone.classList.add('dragover');
+    });
+    els.dropzone.addEventListener('dragleave', () => els.dropzone.classList.remove('dragover'));
+    els.dropzone.addEventListener('drop', (e) => {
+      e.preventDefault();
+      els.dropzone.classList.remove('dragover');
+      if (e.dataTransfer?.files?.length) {
+        state.stagedFiles.push(...Array.from(e.dataTransfer.files));
+        renderStagedFiles();
+      }
+    });
+
+    els.fileInput.addEventListener('change', () => {
+      if (els.fileInput.files?.length) {
+        state.stagedFiles.push(...Array.from(els.fileInput.files));
+        els.fileInput.value = '';
+        renderStagedFiles();
+      }
+    });
+
+    els.stagedList.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-remove-staged]');
+      if (!btn) return;
+      state.stagedFiles.splice(Number(btn.dataset.removeStaged), 1);
+      renderStagedFiles();
+    });
+
+    els.btnClearStaged.addEventListener('click', () => {
+      state.stagedFiles = [];
+      renderStagedFiles();
+    });
+
+    els.btnSendFiles.addEventListener('click', sendStagedFiles);
+
+    els.textSendForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = els.quickTextInput.value.trim();
+      if (!text) {
+        showToast('Tulis atau tempel teks terlebih dahulu.', true);
+        return;
+      }
+      const targetPeer = state.peers.find((p) => p.id === state.selectedTargetId);
+      try {
+        const res = await fetch('/api/transfers/init', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            kind: 'text',
+            text,
+            senderId: state.deviceId,
+            senderName: state.deviceName,
+            receiverId: targetPeer ? targetPeer.id : 'broadcast',
+            receiverName: targetPeer ? targetPeer.name : 'Semua Perangkat',
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Gagal mengirim teks.');
+        els.quickTextInput.value = '';
+        showToast('Teks berhasil dikirim.');
+        loadHistory();
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+
+    els.filterTabs.forEach((tab) => {
+      tab.addEventListener('click', () => {
+        state.historyFilter = tab.dataset.filter;
+        els.filterTabs.forEach((t) => {
+          const active = t === tab;
+          t.classList.toggle('active', active);
+          t.setAttribute('aria-selected', String(active));
+        });
+        renderHistory();
+      });
+    });
+
+    els.historyList.addEventListener('click', async (e) => {
+      const copyBtn = e.target.closest('[data-copy-text]');
+      if (copyBtn) {
+        copyText(copyBtn.dataset.copyText, 'Teks berhasil disalin.');
+        return;
+      }
+      const delBtn = e.target.closest('[data-delete-id]');
+      if (delBtn) {
+        const id = delBtn.dataset.deleteId;
+        const res = await fetch(`/api/transfers/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (res.ok) {
+          showToast('Item dihapus.');
+          loadHistory();
+        }
+      }
+    });
+
+    els.btnClearHistory.addEventListener('click', async () => {
+      if (state.history.length === 0) return;
+      if (!confirm('Hapus semua riwayat dan file tersimpan di Snabby?')) return;
+      const res = await fetch('/api/transfers', { method: 'DELETE' });
+      if (res.ok) {
+        showToast('Semua riwayat berhasil dibersihkan.');
+        loadHistory();
+      }
+    });
+
+    els.deviceNameForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const name = els.deviceNameInput.value.trim();
+      if (!name) {
+        showToast('Nama perangkat tidak boleh kosong.', true);
+        return;
+      }
+      state.deviceName = name;
+      localStorage.setItem('snabby_device_name', name);
+      els.sidebarDeviceName.textContent = name;
+      if (state.ws && state.ws.readyState === 1) {
+        state.ws.send(JSON.stringify({ type: 'rename', name }));
+      }
+      showToast('Nama perangkat diperbarui.');
+    });
+
+    els.toggleAutoAccept.addEventListener('change', () => {
+      state.autoAccept = els.toggleAutoAccept.checked;
+      localStorage.setItem('snabby_auto_accept', state.autoAccept ? '1' : '0');
+    });
+
+    els.toggleAutoDownload.addEventListener('change', () => {
+      state.autoDownload = els.toggleAutoDownload.checked;
+      localStorage.setItem('snabby_auto_download', state.autoDownload ? '1' : '0');
+    });
+
+    els.pinSettingsForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const pin = els.pinSetInput.value.trim();
+      const res = await fetch('/api/settings/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'enable', pin }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showToast(data.error || 'Gagal menyimpan PIN.', true);
+        return;
+      }
+      els.pinSetInput.value = '';
+      updatePinUi(true);
+      showToast('PIN ruangan diaktifkan.');
+    });
+
+    els.btnDisablePin.addEventListener('click', async () => {
+      const res = await fetch('/api/settings/pin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'disable' }),
+      });
+      if (res.ok) {
+        updatePinUi(false);
+        showToast('PIN ruangan dinonaktifkan.');
+      }
+    });
+
+    els.btnAcceptIncoming.addEventListener('click', () => respondIncoming(true));
+    els.btnRejectIncoming.addEventListener('click', () => respondIncoming(false));
+    els.incomingDialog.addEventListener('cancel', () => respondIncoming(false));
+
+    els.pinVerifyForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      els.pinVerifyError.classList.add('hidden');
+      const res = await fetch('/api/auth/verify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pin: els.pinVerifyInput.value.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        els.pinVerifyError.textContent = data.error || 'PIN salah.';
+        els.pinVerifyError.classList.remove('hidden');
+        return;
+      }
+      els.pinGate.classList.add('hidden');
+      els.appShell.classList.remove('hidden');
+      bootApp();
+    });
+  }
+
+  function bootApp() {
+    els.sidebarDeviceName.textContent = state.deviceName;
+    els.deviceNameInput.value = state.deviceName;
+    els.toggleAutoAccept.checked = state.autoAccept;
+    els.toggleAutoDownload.checked = state.autoDownload;
+    renderPeers();
+    loadNetwork();
+    loadHistory();
+    connectWs();
+  }
+
+  async function init() {
+    syncThemeIcons();
+    bindEvents();
+    try {
+      const res = await fetch('/api/auth/status');
+      const data = await res.json();
+      if (data.pinEnabled && !data.authorized) {
+        els.appShell.classList.add('hidden');
+        els.pinGate.classList.remove('hidden');
+        return;
+      }
+    } catch {}
+    bootApp();
+  }
+
+  init();
+})();
