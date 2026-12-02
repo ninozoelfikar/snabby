@@ -5,35 +5,35 @@
 <h1 align="center">Snabby</h1>
 
 <p align="center">
-  Aplikasi kirim file dan teks cepat di jaringan lokal (LAN / Wi-Fi) langsung lewat browser + Kode QR, tanpa perlu install aplikasi di HP.
+  Fast local network (LAN / Wi-Fi) file and text transfer right from your browser with QR code pairing — no mobile app installation required.
 </p>
 
 ---
 
-## Fitur Utama
+## Key Features
 
-- **Tanpa Install di HP / Laptop Lain**: Cukup pindai Kode QR dari kamera HP di Wi-Fi yang sama untuk langsung terhubung.
-- **Radar Perangkat Real-Time**: Deteksi otomatis perangkat aktif (Android, iPhone, Tablet, PC) lewat WebSocket, plus mode **Semua Perangkat (Ruang Bersama)**.
-- **Streaming File Besar & Multi-File**: File dialirkan langsung ke disk (`fs.createWriteStream`) dengan progress bar kecepatan real-time (MB/dtk), hemat RAM untuk video maupun arsip berukuran besar.
-- **Auto-Download di Perangkat Tujuan**: Begitu file selesai terkirim, perangkat tujuan otomatis mengunduh secara berantre (bisa diatur di Setelan).
-- **Kirim Teks & Tautan Cepat**: Pindahkan link atau catatan antar HP dan PC dalam satu klik.
-- **Riwayat Persisten SQLite**: Memanfaatkan modul bawaan `node:sqlite` (Node.js 24+), tanpa kompilasi native tambahan.
-- **100% Offline-Ready**: Font lokal (`Plus Jakarta Sans`) dan QR Code SVG dibangkitkan langsung dari server lokal tanpa koneksi internet.
-- **Tema Terang & Gelap**: Desain *sticker playful* mobile-first dengan tombol Dark Mode.
-- **Multi-Bahasa (ID / EN)**: Ganti bahasa antarmuka Bahasa Indonesia dan English secara instan langsung dari sidebar atau header HP.
+- **Zero Install on Phones & Other Laptops**: Scan the QR code with your phone camera on the same Wi-Fi network to connect instantly.
+- **Real-Time Device Radar**: Automatically discovers active devices (Android, iPhone, Tablet, PC) over WebSocket, plus an **All Devices (Shared Room)** mode.
+- **Large & Multi-File Streaming**: Streams files directly to disk (`fs.createWriteStream`) with a live speed progress bar (MB/s), keeping RAM usage low for large videos and archives.
+- **Auto-Download on Receiving Devices**: Automatically queues and downloads incoming files as soon as transfer completes (configurable in Settings).
+- **Quick Text & Link Sharing**: Send links, snippets, or notes between your phone and PC in one click.
+- **Persistent SQLite History**: Uses Node.js built-in `node:sqlite` (Node.js 22.5+ / 24+) with zero native compilation, plus an automatic fallback on Node.js 20.
+- **100% Offline-Ready**: Self-hosted font (`Plus Jakarta Sans`) and locally generated SVG QR codes — works completely without internet access.
+- **Light & Dark Themes**: Playful sticker-style mobile-first UI with a Dark Mode toggle.
+- **Multi-Language (EN / ID)**: Switch instantly between English and Indonesian right from the sidebar or mobile header.
 
-## Keamanan
+## Security
 
-- **PIN Keamanan 4 Angka (Opsional)**: Disimpan sebagai hash `scrypt` dengan salt acak per PIN + `timingSafeEqual`, cookie sesi `HttpOnly; SameSite=Lax`, serta rate-limiter anti brute-force (maks 5 gagal / 15 menit per IP).
-- **Proteksi CSRF & CSWSH**: Validasi same-origin (`Origin` vs `Host`) pada seluruh endpoint mutasi dan handshake WebSocket, plus kewajiban `Content-Type: application/json`.
-- **Strict Content-Security-Policy (CSP)**: Nol skrip inline, `object-src 'none'`, dan `X-Content-Type-Options: nosniff`.
-- **Proteksi Path Traversal & Overwrite**: Sanitasi nama file ketat, batas ukuran upload (`MAX_UPLOAD_BYTES`), validasi state transfer, serta paksa `Content-Type: application/octet-stream` saat unduh.
+- **Optional 4-Digit Security PIN**: Stored as a `scrypt` hash with a random per-PIN salt + `timingSafeEqual`, `HttpOnly; SameSite=Lax` session cookies, and brute-force rate limiting (max 5 failed attempts / 15 minutes per IP).
+- **CSRF & CSWSH Protection**: Same-origin (`Origin` vs `Host`) validation on all mutating endpoints and WebSocket handshakes, plus strict `Content-Type: application/json` enforcement.
+- **Strict Content-Security-Policy (CSP)**: Zero inline scripts, `object-src 'none'`, and `X-Content-Type-Options: nosniff`.
+- **Path Traversal & Overwrite Protection**: Strict filename sanitization, configurable upload size cap (`MAX_UPLOAD_BYTES`), transfer state validation, and forced `Content-Type: application/octet-stream` on downloads.
 
-## Persyaratan
+## Requirements
 
-- **Node.js v22.5+ / v24+** (menggunakan `node:sqlite` bawaan).
+- **Node.js v22.5+ / v24+** recommended (uses built-in `node:sqlite`; Node.js v20 is also supported via fallback).
 
-## Cara Menjalankan
+## Quick Start
 
 ```bash
 git clone https://github.com/ninozoelfikar/snabby.git
@@ -42,20 +42,22 @@ npm install
 npm start
 ```
 
-Server akan berjalan secara default di port `4888` dan menampilkan alamat LAN lokal Anda di terminal:
+By default, the server listens on port `4888` and prints your local LAN address in the terminal:
 
 ```text
-Snabby aktif di http://<IP-LAN-ANDA>:4888 (lokal: http://127.0.0.1:4888)
+Snabby aktif di http://<YOUR-LAN-IP>:4888 (lokal: http://127.0.0.1:4888)
 ```
 
-### Variabel Lingkungan (Opsional)
+### Environment Variables (Optional)
 
-| Variabel | Default | Keterangan |
+| Variable | Default | Description |
 | :--- | :--- | :--- |
-| `PORT` | `4888` | Port server HTTP & WebSocket |
-| `HOST` | `0.0.0.0` | Alamat bind jaringan |
-| `MAX_UPLOAD_BYTES` | `2147483648` (2 GB) | Batas ukuran maksimum per file |
+| `PORT` | `4888` | HTTP & WebSocket server port |
+| `HOST` | `0.0.0.0` | Network bind address |
+| `MAX_UPLOAD_BYTES` | `2147483648` (2 GB) | Maximum upload size per file |
+| `PUBLIC_URL` | *(empty)* | Public base URL when served behind a reverse proxy or subpath |
+| `TRUST_PROXY` | `false` | Set to `1` or `true` when running behind a trusted reverse proxy |
 
-## Lisensi
+## License
 
 [MIT](LICENSE)
