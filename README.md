@@ -5,7 +5,7 @@
 <h1 align="center">Snabby</h1>
 
 <p align="center">
-  Fast local network (LAN / Wi-Fi) file and text transfer right from your browser with QR code pairing — no mobile app installation required.
+  Fast local network (LAN / Wi-Fi) file and text transfer right from your browser or Android Native APK with 1x QR pairing and zero-QR auto-discovery.
 </p>
 
 ---
@@ -18,7 +18,7 @@
 - **Auto-Download on Receiving Devices**: Automatically queues and downloads incoming files as soon as transfer completes (configurable in Settings).
 - **Quick Text & Link Sharing**: Send links, snippets, or notes between your phone and PC in one click.
 - **Persistent SQLite History**: Uses Node.js built-in `node:sqlite` (Node.js 22.5+ / 24+) with zero native compilation, plus an automatic fallback on Node.js 20.
-- **100% Offline-Ready**: Self-hosted font (`Plus Jakarta Sans`) and locally generated SVG QR codes — works completely without internet access.
+- **100% Offline-Ready**: Self-hosted font (`Plus Jakarta Sans`) and locally generated SVG QR codes, working completely without internet access.
 - **Light & Dark Themes**: Playful sticker-style mobile-first UI with a Dark Mode toggle.
 - **Multi-Language (EN / ID)**: Switch instantly between English and Indonesian right from the sidebar or mobile header.
 
@@ -48,7 +48,7 @@ By default, the server listens on port `4888` and prints your local LAN address 
 Snabby aktif di http://<YOUR-LAN-IP>:4888 (lokal: http://127.0.0.1:4888)
 ```
 
-### Environment Variables (Optional)
+### Environment Variables
 
 | Variable | Default | Description |
 | :--- | :--- | :--- |

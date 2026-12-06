@@ -1,4 +1,5 @@
 const http = require('http');
+const dgram = require('dgram');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
@@ -8,19 +9,33 @@ const { WebSocketServer } = require('ws');
 const QRCode = require('qrcode');
 const db = require('./db');
 
+const APP_VERSION = '2.0.0';
 const PORT = Number(process.env.PORT || 4888);
+const DISCOVERY_PORT = Number(process.env.DISCOVERY_PORT || 4889);
 const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_URL = (process.env.PUBLIC_URL || '').trim().replace(/\/+$/, '');
 const TRUST_PROXY = process.env.TRUST_PROXY === '1' || process.env.TRUST_PROXY === 'true';
 const MAX_UPLOAD_BYTES = Number(process.env.MAX_UPLOAD_BYTES || 2 * 1024 * 1024 * 1024); // 2 GB default
-const SESSION_TTL_MS = 24 * 60 * 60 * 1000;
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days persistent
 const PIN_MAX_ATTEMPTS = 5;
 const PIN_WINDOW_MS = 15 * 60 * 1000;
+const PAIR_MAX_ATTEMPTS = 10;
 
 const PUBLIC_DIR = path.join(__dirname, 'public');
 const UPLOADS_DIR = path.join(__dirname, 'uploads');
+const RELEASES_DIR = path.join(__dirname, 'releases');
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+fs.mkdirSync(RELEASES_DIR, { recursive: true });
+
+const SERVER_ID = db.getOrCreateServerId();
+const HOSTNAME = os.hostname();
+const STARTED_AT = Date.now();
+
+const recoveredCount = db.recoverInterruptedTransfers();
+if (recoveredCount > 0) {
+  logInfo('startup.recovered_uploads', { count: recoveredCount });
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -36,21 +51,47 @@ const MIME_TYPES = {
   '.ico': 'image/x-icon',
 };
 
-const activeSessions = new Map(); // token -> expiresAt
+const SAFE_PREVIEW_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp', 'image/gif']);
+
 const pinFailures = new Map(); // ip -> [timestamps]
+const pairFailures = new Map(); // ip -> [timestamps]
 const peers = new Map(); // deviceId -> { id, name, type, ip, connectedAt, ws }
+const activeUploads = new Map(); // transferId -> { req, writeStream, storedName, cancel }
+
+function logInfo(event, meta = {}) {
+  console.log(JSON.stringify({ ts: new Date().toISOString(), level: 'info', event, ...meta }));
+}
+
+function logError(event, err, meta = {}) {
+  console.error(JSON.stringify({ ts: new Date().toISOString(), level: 'error', event, message: err?.message || String(err), ...meta }));
+}
+
+function runStorageCleanup() {
+  const days = db.getRetentionDays();
+  if (days <= 0) return 0;
+  const storedNames = db.cleanupExpiredTransfers(days);
+  storedNames.forEach(removeUploadedFile);
+  if (storedNames.length > 0) {
+    logInfo('storage.cleanup', { removedCount: storedNames.length, retentionDays: days });
+    broadcastWs({ type: 'transfer:cleared' });
+  }
+  return storedNames.length;
+}
 
 setInterval(() => {
   const now = Date.now();
-  for (const [token, exp] of activeSessions.entries()) {
-    if (exp <= now) activeSessions.delete(token);
-  }
-  for (const [ip, list] of pinFailures.entries()) {
-    const fresh = list.filter((ts) => now - ts < PIN_WINDOW_MS);
-    if (fresh.length === 0) pinFailures.delete(ip);
-    else pinFailures.set(ip, fresh);
+  db.pruneExpiredAuth();
+  for (const map of [pinFailures, pairFailures]) {
+    for (const [ip, list] of map.entries()) {
+      const fresh = list.filter((ts) => now - ts < PIN_WINDOW_MS);
+      if (fresh.length === 0) map.delete(ip);
+      else map.set(ip, fresh);
+    }
   }
 }, 5 * 60 * 1000).unref();
+
+setInterval(runStorageCleanup, 6 * 60 * 60 * 1000).unref();
+setTimeout(runStorageCleanup, 10 * 1000).unref();
 
 function parseCookies(cookieHeader = '') {
   const out = {};
@@ -59,23 +100,62 @@ function parseCookies(cookieHeader = '') {
     if (idx > 0) {
       const k = part.slice(0, idx).trim();
       const v = part.slice(idx + 1).trim();
-      out[k] = decodeURIComponent(v);
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
     }
   });
   return out;
 }
 
-function isAuthorized(req) {
-  if (!db.isPinEnabled()) return true;
-  const cookies = parseCookies(req.headers.cookie || '');
-  const token = cookies.snabby_session;
-  if (!token) return false;
-  const exp = activeSessions.get(token);
-  if (!exp || exp <= Date.now()) {
-    activeSessions.delete(token);
-    return false;
+function getClientIp(req) {
+  if (TRUST_PROXY && req.headers['x-forwarded-for']) {
+    return String(req.headers['x-forwarded-for']).split(',')[0].trim().replace(/^::ffff:/, '');
   }
-  return true;
+  const raw = req.socket?.remoteAddress || '';
+  return raw.replace(/^::ffff:/, '');
+}
+
+function isLocalhostRequest(req) {
+  const ip = getClientIp(req);
+  return ip === '127.0.0.1' || ip === '::1';
+}
+
+function extractBearerToken(req, parsedUrl = null) {
+  const auth = String(req.headers.authorization || '');
+  if (/^Bearer\s+/i.test(auth)) {
+    return auth.replace(/^Bearer\s+/i, '').trim();
+  }
+  if (parsedUrl && parsedUrl.searchParams.has('token')) {
+    return String(parsedUrl.searchParams.get('token') || '').trim();
+  }
+  const cookies = parseCookies(req.headers.cookie || '');
+  if (cookies.snabby_device) return cookies.snabby_device;
+  return '';
+}
+
+function resolveAuth(req, parsedUrl = null) {
+  const ip = getClientIp(req);
+  const deviceToken = extractBearerToken(req, parsedUrl);
+  if (deviceToken) {
+    const device = db.verifyDeviceToken(deviceToken, ip);
+    if (device) {
+      return { authorized: true, authMode: 'trusted', device };
+    }
+  }
+  if (isLocalhostRequest(req)) {
+    return { authorized: true, authMode: 'localhost', device: null };
+  }
+  const cookies = parseCookies(req.headers.cookie || '');
+  if (cookies.snabby_session && db.verifyPinSession(cookies.snabby_session)) {
+    return { authorized: true, authMode: 'pin', device: null };
+  }
+  if (!db.isPinEnabled() && !db.isRequireTrustedEnabled()) {
+    return { authorized: true, authMode: 'open', device: null };
+  }
+  return { authorized: false, authMode: 'none', device: null };
 }
 
 function isSameOrigin(req) {
@@ -100,9 +180,9 @@ function isSecureRequest(req) {
   return false;
 }
 
-function buildSessionCookie(req, token) {
+function buildCookie(req, name, value, maxAgeSec) {
   const securePart = isSecureRequest(req) ? '; Secure' : '';
-  return `snabby_session=${token}; HttpOnly; SameSite=Lax; Path=/; Max-Age=86400${securePart}`;
+  return `${name}=${encodeURIComponent(value)}; HttpOnly; SameSite=Lax; Path=/; Max-Age=${maxAgeSec}${securePart}`;
 }
 
 function hasJsonContentType(req) {
@@ -110,26 +190,22 @@ function hasJsonContentType(req) {
   return ct.includes('application/json');
 }
 
-function checkPinRateLimit(ip) {
+function checkRateLimit(map, ip, maxAttempts) {
   const now = Date.now();
-  const list = (pinFailures.get(ip) || []).filter((ts) => now - ts < PIN_WINDOW_MS);
-  pinFailures.set(ip, list);
-  if (list.length >= PIN_MAX_ATTEMPTS) {
+  const list = (map.get(ip) || []).filter((ts) => now - ts < PIN_WINDOW_MS);
+  map.set(ip, list);
+  if (list.length >= maxAttempts) {
     const retryAfterSec = Math.ceil((PIN_WINDOW_MS - (now - list[0])) / 1000);
     return { blocked: true, retryAfterSec };
   }
   return { blocked: false, retryAfterSec: 0 };
 }
 
-function recordPinFailure(ip) {
+function recordFailure(map, ip) {
   const now = Date.now();
-  const list = (pinFailures.get(ip) || []).filter((ts) => now - ts < PIN_WINDOW_MS);
+  const list = (map.get(ip) || []).filter((ts) => now - ts < PIN_WINDOW_MS);
   list.push(now);
-  pinFailures.set(ip, list);
-}
-
-function clearPinFailures(ip) {
-  pinFailures.delete(ip);
+  map.set(ip, list);
 }
 
 function setSecurityHeaders(res) {
@@ -139,7 +215,7 @@ function setSecurityHeaders(res) {
   res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws: wss:; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
   );
 }
 
@@ -186,14 +262,6 @@ function sanitizeFilename(name) {
   return base.slice(0, 180);
 }
 
-function getClientIp(req) {
-  if (TRUST_PROXY && req.headers['x-forwarded-for']) {
-    return String(req.headers['x-forwarded-for']).split(',')[0].trim().replace(/^::ffff:/, '');
-  }
-  const raw = req.socket?.remoteAddress || '';
-  return raw.replace(/^::ffff:/, '');
-}
-
 function getNetworkAddresses() {
   if (PUBLIC_URL) {
     return [{ iface: 'public', address: new URL(PUBLIC_URL).host, url: `${PUBLIC_URL}/`, priority: 0 }];
@@ -206,7 +274,8 @@ function getNetworkAddresses() {
       if (item.family !== 'IPv4' || item.internal) continue;
       let priority = 3;
       if (/^(wl|wifi|en|eth)/i.test(iface)) priority = 1;
-      else if (/^(docker|br-|virbr|veth|tailscale|tun|zt)/i.test(iface)) priority = 5;
+      else if (/^tailscale/i.test(iface)) priority = 4;
+      else if (/^(docker|br-|virbr|veth|tun|zt)/i.test(iface)) priority = 5;
       candidates.push({
         iface,
         address: item.address,
@@ -225,6 +294,56 @@ function getNetworkAddresses() {
     });
   }
   return candidates;
+}
+
+function getTailscaleUrl(addresses) {
+  const ts = addresses.find((a) => /^tailscale/i.test(a.iface) || /^100\./.test(a.address));
+  return ts ? ts.url : null;
+}
+
+function getHostnameUrl() {
+  if (!HOSTNAME || HOSTNAME === 'localhost') return null;
+  return `http://${HOSTNAME}.local:${PORT}`;
+}
+
+function getUploadsTotalBytes() {
+  let total = 0;
+  try {
+    const entries = fs.readdirSync(UPLOADS_DIR, { withFileTypes: true });
+    for (const entry of entries) {
+      if (!entry.isFile()) continue;
+      try {
+        total += fs.statSync(path.join(UPLOADS_DIR, entry.name)).size;
+      } catch {}
+    }
+  } catch {}
+  return total;
+}
+
+function getApkMeta() {
+  const apkPath = path.join(RELEASES_DIR, 'snabby-android-latest.apk');
+  const metaPath = path.join(RELEASES_DIR, 'latest.json');
+  if (!fs.existsSync(apkPath)) {
+    return { available: false };
+  }
+  try {
+    const stat = fs.statSync(apkPath);
+    let meta = { version: APP_VERSION, versionCode: 2 };
+    if (fs.existsSync(metaPath)) {
+      meta = { ...meta, ...JSON.parse(fs.readFileSync(metaPath, 'utf8')) };
+    }
+    return {
+      available: true,
+      version: meta.version || APP_VERSION,
+      versionCode: Number(meta.versionCode) || 2,
+      sizeBytes: stat.size,
+      sha256: meta.sha256 || null,
+      updatedAt: stat.mtimeMs,
+      downloadUrl: '/api/apk/download',
+    };
+  } catch {
+    return { available: false };
+  }
 }
 
 function getPublicPeers() {
@@ -266,14 +385,70 @@ function removeUploadedFile(storedName) {
 async function handleApi(req, res, parsedUrl) {
   const pathname = parsedUrl.pathname;
 
+  if (req.method === 'GET' && pathname === '/health') {
+    const dbOk = db.healthCheck();
+    return sendJson(res, dbOk ? 200 : 503, {
+      ok: dbOk,
+      status: dbOk ? 'healthy' : 'degraded',
+      version: APP_VERSION,
+      serverId: SERVER_ID,
+      hostname: HOSTNAME,
+      uptimeSec: Math.floor((Date.now() - STARTED_AT) / 1000),
+      db: dbOk ? 'ok' : 'error',
+      uploadsBytes: getUploadsTotalBytes(),
+    });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/discover') {
+    const addresses = getNetworkAddresses();
+    return sendJson(res, 200, {
+      service: 'snabby',
+      version: APP_VERSION,
+      serverId: SERVER_ID,
+      hostname: HOSTNAME,
+      port: PORT,
+      primaryUrl: addresses[0].url,
+      hostnameUrl: getHostnameUrl(),
+      tailscaleUrl: getTailscaleUrl(addresses),
+      pinEnabled: db.isPinEnabled(),
+      requireTrusted: db.isRequireTrustedEnabled(),
+    });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/apk/latest') {
+    return sendJson(res, 200, getApkMeta());
+  }
+
+  if (req.method === 'GET' && pathname === '/api/apk/download') {
+    const apkPath = path.join(RELEASES_DIR, 'snabby-android-latest.apk');
+    if (!fs.existsSync(apkPath)) {
+      return sendJson(res, 404, { error: 'Paket APK Android belum tersedia.' });
+    }
+    const stat = await fs.promises.stat(apkPath);
+    setSecurityHeaders(res);
+    res.writeHead(200, {
+      'Content-Type': 'application/vnd.android.package-archive',
+      'Content-Length': stat.size,
+      'Content-Disposition': 'attachment; filename="snabby-android-latest.apk"',
+      'Cache-Control': 'no-store',
+    });
+    fs.createReadStream(apkPath).pipe(res);
+    return;
+  }
+
   if ((req.method === 'POST' || req.method === 'DELETE') && !isSameOrigin(req)) {
     return sendJson(res, 403, { error: 'Permintaan lintas origin ditolak.' });
   }
 
+  const auth = resolveAuth(req, parsedUrl);
+
   if (req.method === 'GET' && pathname === '/api/auth/status') {
     return sendJson(res, 200, {
       pinEnabled: db.isPinEnabled(),
-      authorized: isAuthorized(req),
+      requireTrusted: db.isRequireTrustedEnabled(),
+      authorized: auth.authorized,
+      authMode: auth.authMode,
+      device: auth.device ? { id: auth.device.id, name: auth.device.name } : null,
     });
   }
 
@@ -282,7 +457,7 @@ async function handleApi(req, res, parsedUrl) {
       return sendJson(res, 415, { error: 'Format permintaan harus JSON.' });
     }
     const ip = getClientIp(req);
-    const rl = checkPinRateLimit(ip);
+    const rl = checkRateLimit(pinFailures, ip, PIN_MAX_ATTEMPTS);
     if (rl.blocked) {
       return sendJson(
         res,
@@ -295,22 +470,118 @@ async function handleApi(req, res, parsedUrl) {
       const body = await readJsonBody(req);
       const pin = String(body.pin || '').trim();
       if (!db.verifyRoomPin(pin)) {
-        recordPinFailure(ip);
+        recordFailure(pinFailures, ip);
         return sendJson(res, 401, { error: 'PIN salah. Periksa kembali 4 digit PIN ruangan.' });
       }
-      clearPinFailures(ip);
-      const token = crypto.randomBytes(24).toString('hex');
-      activeSessions.set(token, Date.now() + SESSION_TTL_MS);
+      pinFailures.delete(ip);
+      const token = db.createPinSession(SESSION_TTL_MS);
       setSecurityHeaders(res);
-      res.setHeader('Set-Cookie', buildSessionCookie(req, token));
+      res.setHeader('Set-Cookie', buildCookie(req, 'snabby_session', token, Math.floor(SESSION_TTL_MS / 1000)));
       return sendJson(res, 200, { ok: true });
     } catch {
       return sendJson(res, 400, { error: 'Permintaan tidak valid.' });
     }
   }
 
-  if (!isAuthorized(req)) {
-    return sendJson(res, 401, { error: 'Akses terkunci. Masukkan PIN ruangan terlebih dahulu.' });
+  if (req.method === 'POST' && pathname === '/api/pairing/claim') {
+    if (!hasJsonContentType(req)) {
+      return sendJson(res, 415, { error: 'Format permintaan harus JSON.' });
+    }
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(pairFailures, ip, PAIR_MAX_ATTEMPTS);
+    if (rl.blocked) {
+      return sendJson(res, 429, { error: 'Terlalu banyak percobaan pairing gagal. Coba lagi nanti.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      const claimed = db.claimPairingToken(body.code, {
+        deviceId: body.deviceId,
+        name: body.deviceName,
+        deviceType: body.deviceType,
+        ip,
+      });
+      if (!claimed) {
+        recordFailure(pairFailures, ip);
+        return sendJson(res, 401, { error: 'Kode pairing tidak valid atau sudah kedaluwarsa.' });
+      }
+      pairFailures.delete(ip);
+      const addresses = getNetworkAddresses();
+      setSecurityHeaders(res);
+      res.setHeader('Set-Cookie', buildCookie(req, 'snabby_device', claimed.deviceToken, 365 * 24 * 60 * 60));
+      broadcastWs({ type: 'devices:updated' });
+      logInfo('pairing.claimed', { deviceId: claimed.deviceId, name: claimed.name, ip });
+      return sendJson(res, 201, {
+        ok: true,
+        deviceId: claimed.deviceId,
+        deviceName: claimed.name,
+        deviceToken: claimed.deviceToken,
+        serverId: SERVER_ID,
+        hostname: HOSTNAME,
+        primaryUrl: addresses[0].url,
+        hostnameUrl: getHostnameUrl(),
+        tailscaleUrl: getTailscaleUrl(addresses),
+      });
+    } catch {
+      return sendJson(res, 400, { error: 'Gagal memproses pairing perangkat.' });
+    }
+  }
+
+  if (!auth.authorized) {
+    return sendJson(res, 401, {
+      error: db.isRequireTrustedEnabled()
+        ? 'Perangkat ini belum dipasangkan. Pindai kode QR Pairing dari komputer utama.'
+        : 'Akses terkunci. Masukkan PIN ruangan terlebih dahulu.',
+    });
+  }
+
+  if (req.method === 'POST' && pathname === '/api/pairing/create') {
+    const ticket = db.createPairingToken(5 * 60 * 1000);
+    const addresses = getNetworkAddresses();
+    const primary = addresses[0];
+    const tailscaleUrl = getTailscaleUrl(addresses);
+    const hostnameUrl = getHostnameUrl();
+    const pairPayload = JSON.stringify({
+      t: 'snabby_pair_v2',
+      code: ticket.code,
+      url: primary.url,
+      host: hostnameUrl,
+      ts: tailscaleUrl,
+      sid: SERVER_ID,
+      name: HOSTNAME,
+    });
+    const pairUrl = `${primary.url}/?pair=${encodeURIComponent(ticket.code)}`;
+    const qrSvg = await QRCode.toString(pairPayload, {
+      type: 'svg',
+      margin: 1,
+      width: 240,
+      color: { dark: '#0F172A', light: '#FFFFFF' },
+    });
+    return sendJson(res, 201, {
+      code: ticket.code,
+      expiresAt: ticket.expiresAt,
+      pairUrl,
+      pairPayload,
+      qrSvg,
+    });
+  }
+
+  if (req.method === 'GET' && pathname === '/api/devices') {
+    return sendJson(res, 200, { devices: db.listTrustedDevices() });
+  }
+
+  const revokeDeviceMatch = pathname.match(/^\/api\/devices\/([a-zA-Z0-9_-]+)$/);
+  if (req.method === 'DELETE' && revokeDeviceMatch) {
+    const targetId = revokeDeviceMatch[1];
+    const ok = db.revokeTrustedDevice(targetId);
+    if (!ok) return sendJson(res, 404, { error: 'Perangkat tidak ditemukan.' });
+    const activePeer = peers.get(targetId);
+    if (activePeer?.ws) {
+      try {
+        activePeer.ws.close(4001, 'Device revoked');
+      } catch {}
+    }
+    broadcastWs({ type: 'devices:updated' });
+    return sendJson(res, 200, { ok: true, id: targetId });
   }
 
   if (req.method === 'GET' && pathname === '/api/network') {
@@ -323,12 +594,21 @@ async function handleApi(req, res, parsedUrl) {
       color: { dark: '#0F172A', light: '#FFFFFF' },
     });
     return sendJson(res, 200, {
+      version: APP_VERSION,
+      serverId: SERVER_ID,
+      hostname: HOSTNAME,
       port: PORT,
       primaryUrl: primary.url,
       primaryIp: primary.address,
+      hostnameUrl: getHostnameUrl(),
+      tailscaleUrl: getTailscaleUrl(addresses),
       addresses,
       qrSvg,
       pinEnabled: db.isPinEnabled(),
+      requireTrusted: db.isRequireTrustedEnabled(),
+      retentionDays: db.getRetentionDays(),
+      storageBytes: getUploadsTotalBytes(),
+      apk: getApkMeta(),
     });
   }
 
@@ -341,7 +621,7 @@ async function handleApi(req, res, parsedUrl) {
       const action = body.action;
       if (action === 'disable') {
         db.setRoomPin(null);
-        activeSessions.clear();
+        db.clearAllPinSessions();
         broadcastWs({ type: 'security:pin-changed', pinEnabled: false });
         return sendJson(res, 200, { ok: true, pinEnabled: false });
       }
@@ -350,11 +630,10 @@ async function handleApi(req, res, parsedUrl) {
         return sendJson(res, 400, { error: 'PIN harus terdiri dari tepat 4 angka.' });
       }
       db.setRoomPin(pin);
-      const token = crypto.randomBytes(24).toString('hex');
-      activeSessions.clear();
-      activeSessions.set(token, Date.now() + SESSION_TTL_MS);
+      db.clearAllPinSessions();
+      const token = db.createPinSession(SESSION_TTL_MS);
       setSecurityHeaders(res);
-      res.setHeader('Set-Cookie', buildSessionCookie(req, token));
+      res.setHeader('Set-Cookie', buildCookie(req, 'snabby_session', token, Math.floor(SESSION_TTL_MS / 1000)));
       broadcastWs({ type: 'security:pin-changed', pinEnabled: true });
       return sendJson(res, 200, { ok: true, pinEnabled: true });
     } catch {
@@ -362,9 +641,39 @@ async function handleApi(req, res, parsedUrl) {
     }
   }
 
+  if (req.method === 'POST' && pathname === '/api/settings/security') {
+    if (!hasJsonContentType(req)) {
+      return sendJson(res, 415, { error: 'Format permintaan harus JSON.' });
+    }
+    try {
+      const body = await readJsonBody(req);
+      if (typeof body.requireTrusted === 'boolean') {
+        db.setRequireTrusted(body.requireTrusted);
+      }
+      if (body.retentionDays !== undefined) {
+        db.setRetentionDays(body.retentionDays);
+      }
+      return sendJson(res, 200, {
+        ok: true,
+        requireTrusted: db.isRequireTrustedEnabled(),
+        retentionDays: db.getRetentionDays(),
+      });
+    } catch {
+      return sendJson(res, 400, { error: 'Gagal menyimpan pengaturan keamanan.' });
+    }
+  }
+
+  if (req.method === 'POST' && pathname === '/api/storage/cleanup') {
+    const removedCount = runStorageCleanup();
+    return sendJson(res, 200, { ok: true, removedCount, storageBytes: getUploadsTotalBytes() });
+  }
+
   if (req.method === 'GET' && pathname === '/api/transfers') {
-    const items = db.listTransfers(200);
-    return sendJson(res, 200, { transfers: items });
+    const limit = parsedUrl.searchParams.get('limit') || 200;
+    const offset = parsedUrl.searchParams.get('offset') || 0;
+    const kind = parsedUrl.searchParams.get('kind') || 'all';
+    const result = db.listTransfers(limit, offset, kind);
+    return sendJson(res, 200, result);
   }
 
   if (req.method === 'POST' && pathname === '/api/transfers/init') {
@@ -374,8 +683,8 @@ async function handleApi(req, res, parsedUrl) {
     try {
       const body = await readJsonBody(req);
       const batchId = crypto.randomUUID();
-      const senderId = String(body.senderId || 'unknown').slice(0, 64);
-      const senderName = String(body.senderName || 'Perangkat').slice(0, 60);
+      const senderId = auth.device ? auth.device.id : String(body.senderId || 'unknown').slice(0, 64);
+      const senderName = String(body.senderName || auth.device?.name || 'Perangkat').slice(0, 60);
       const receiverId = String(body.receiverId || 'broadcast').slice(0, 64);
       const receiverName = String(body.receiverName || 'Semua Perangkat').slice(0, 60);
 
@@ -383,6 +692,9 @@ async function handleApi(req, res, parsedUrl) {
         const textContent = String(body.text || '').trim();
         if (!textContent) {
           return sendJson(res, 400, { error: 'Isi teks tidak boleh kosong.' });
+        }
+        if (Buffer.byteLength(textContent, 'utf8') > 512 * 1024) {
+          return sendJson(res, 413, { error: 'Teks terlalu panjang (maksimal 512 KB).' });
         }
         const id = crypto.randomUUID();
         const now = Date.now();
@@ -481,6 +793,26 @@ async function handleApi(req, res, parsedUrl) {
     }
   }
 
+  const cancelMatch = pathname.match(/^\/api\/transfers\/([a-f0-9-]+)\/cancel$/i);
+  if (req.method === 'POST' && cancelMatch) {
+    const id = cancelMatch[1];
+    const transfer = db.getTransferById(id);
+    if (!transfer) {
+      return sendJson(res, 404, { error: 'Data transfer tidak ditemukan.' });
+    }
+    const active = activeUploads.get(id);
+    if (active) {
+      active.cancel();
+      activeUploads.delete(id);
+    }
+    if (['pending', 'accepted', 'uploading'].includes(transfer.status)) {
+      db.updateTransferStatus(id, 'cancelled');
+      removeUploadedFile(transfer.stored_name);
+      broadcastWs({ type: 'transfer:cancelled', id });
+    }
+    return sendJson(res, 200, { ok: true, id, status: 'cancelled' });
+  }
+
   const uploadMatch = pathname.match(/^\/api\/transfers\/([a-f0-9-]+)\/upload$/i);
   if (req.method === 'POST' && uploadMatch) {
     const id = uploadMatch[1];
@@ -488,7 +820,10 @@ async function handleApi(req, res, parsedUrl) {
     if (!transfer || transfer.kind !== 'file') {
       return sendJson(res, 404, { error: 'Data transfer tidak ditemukan.' });
     }
-    if (transfer.status !== 'accepted') {
+    if (auth.device && transfer.sender_id !== auth.device.id) {
+      return sendJson(res, 403, { error: 'Anda tidak memiliki izin mengunggah untuk transfer ini.' });
+    }
+    if (!['accepted', 'failed'].includes(transfer.status)) {
       return sendJson(res, 409, { error: 'Status transfer tidak mengizinkan unggahan.' });
     }
 
@@ -503,9 +838,19 @@ async function handleApi(req, res, parsedUrl) {
     const writeStream = fs.createWriteStream(filePath);
     const totalBytes = declaredLength || transfer.size_bytes || 0;
     let receivedBytes = 0;
-    let abortedForLimit = false;
+    let aborted = false;
     const startedAt = Date.now();
     let lastEmit = 0;
+
+    const cancelUpload = () => {
+      if (aborted) return;
+      aborted = true;
+      req.unpipe(writeStream);
+      writeStream.destroy();
+      removeUploadedFile(transfer.stored_name);
+      req.destroy();
+    };
+    activeUploads.set(id, { req, writeStream, storedName: transfer.stored_name, cancel: cancelUpload });
 
     const emitProgress = (force = false) => {
       const now = Date.now();
@@ -537,7 +882,8 @@ async function handleApi(req, res, parsedUrl) {
     req.on('data', (chunk) => {
       receivedBytes += chunk.length;
       if (receivedBytes > MAX_UPLOAD_BYTES) {
-        abortedForLimit = true;
+        aborted = true;
+        activeUploads.delete(id);
         req.unpipe(writeStream);
         writeStream.destroy();
         removeUploadedFile(transfer.stored_name);
@@ -552,12 +898,17 @@ async function handleApi(req, res, parsedUrl) {
     });
 
     req.on('aborted', () => {
+      activeUploads.delete(id);
       writeStream.destroy();
       removeUploadedFile(transfer.stored_name);
-      if (!abortedForLimit) db.updateTransferStatus(id, 'cancelled');
+      if (!aborted) {
+        db.updateTransferStatus(id, 'cancelled');
+        broadcastWs({ type: 'transfer:cancelled', id });
+      }
     });
 
     writeStream.on('error', () => {
+      activeUploads.delete(id);
       removeUploadedFile(transfer.stored_name);
       db.updateTransferStatus(id, 'failed');
       if (!res.headersSent) {
@@ -566,7 +917,8 @@ async function handleApi(req, res, parsedUrl) {
     });
 
     writeStream.on('finish', () => {
-      if (abortedForLimit) return;
+      activeUploads.delete(id);
+      if (aborted) return;
       const updated = db.updateTransferStatus(id, 'completed', Date.now(), receivedBytes);
       emitProgress(true);
       const doneEvent = { type: 'transfer:completed', transfer: updated };
@@ -587,6 +939,29 @@ async function handleApi(req, res, parsedUrl) {
     return;
   }
 
+  const previewMatch = pathname.match(/^\/api\/transfers\/([a-f0-9-]+)\/preview$/i);
+  if (req.method === 'GET' && previewMatch) {
+    const id = previewMatch[1];
+    const transfer = db.getTransferById(id);
+    if (!transfer || transfer.kind !== 'file' || !transfer.stored_name || !SAFE_PREVIEW_MIMES.has(transfer.mime_type)) {
+      return sendJson(res, 404, { error: 'Pratinjau tidak tersedia.' });
+    }
+    const filePath = path.join(UPLOADS_DIR, path.basename(transfer.stored_name));
+    try {
+      const stat = await fs.promises.stat(filePath);
+      setSecurityHeaders(res);
+      res.writeHead(200, {
+        'Content-Type': transfer.mime_type,
+        'Content-Length': stat.size,
+        'Cache-Control': 'private, max-age=3600',
+      });
+      fs.createReadStream(filePath).pipe(res);
+    } catch {
+      return sendJson(res, 404, { error: 'File tidak ditemukan.' });
+    }
+    return;
+  }
+
   const downloadMatch = pathname.match(/^\/api\/transfers\/([a-f0-9-]+)\/download$/i);
   if (req.method === 'GET' && downloadMatch) {
     const id = downloadMatch[1];
@@ -595,16 +970,44 @@ async function handleApi(req, res, parsedUrl) {
       return sendJson(res, 404, { error: 'File tidak ditemukan.' });
     }
     const filePath = path.join(UPLOADS_DIR, path.basename(transfer.stored_name));
-    if (!fs.existsSync(filePath)) {
+    let stat;
+    try {
+      stat = await fs.promises.stat(filePath);
+    } catch {
       return sendJson(res, 404, { error: 'File sudah dihapus dari penyimpanan.' });
     }
-    const stat = fs.statSync(filePath);
     const encodedName = encodeURIComponent(transfer.filename);
     const fallbackName = transfer.filename.replace(/[^\x20-\x7E]/g, '_').replace(/"/g, '');
     setSecurityHeaders(res);
+
+    const rangeHeader = req.headers.range;
+    if (rangeHeader && stat.size > 0) {
+      const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader);
+      if (match) {
+        const start = match[1] ? Number(match[1]) : 0;
+        const end = match[2] ? Math.min(stat.size - 1, Number(match[2])) : stat.size - 1;
+        if (start <= end && start < stat.size) {
+          res.writeHead(206, {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': end - start + 1,
+            'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Disposition': `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodedName}`,
+            'Cache-Control': 'no-store',
+          });
+          fs.createReadStream(filePath, { start, end }).pipe(res);
+          return;
+        }
+      }
+      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` });
+      res.end();
+      return;
+    }
+
     res.writeHead(200, {
       'Content-Type': 'application/octet-stream',
       'Content-Length': stat.size,
+      'Accept-Ranges': 'bytes',
       'Content-Disposition': `attachment; filename="${fallbackName}"; filename*=UTF-8''${encodedName}`,
       'Cache-Control': 'no-store',
     });
@@ -665,8 +1068,9 @@ function serveStatic(req, res, parsedUrl) {
 
 const server = http.createServer((req, res) => {
   const parsedUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
-  if (parsedUrl.pathname.startsWith('/api/')) {
-    handleApi(req, res, parsedUrl).catch(() => {
+  if (parsedUrl.pathname === '/health' || parsedUrl.pathname.startsWith('/api/')) {
+    handleApi(req, res, parsedUrl).catch((err) => {
+      logError('http.api_error', err, { path: parsedUrl.pathname });
       if (!res.headersSent) {
         sendJson(res, 500, { error: 'Terjadi gangguan pada server lokal.' });
       }
@@ -675,6 +1079,10 @@ const server = http.createServer((req, res) => {
   }
   serveStatic(req, res, parsedUrl);
 });
+
+server.keepAliveTimeout = 65000;
+server.headersTimeout = 66000;
+server.requestTimeout = 0;
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 });
 
@@ -689,11 +1097,13 @@ server.on('upgrade', (req, socket, head) => {
     socket.destroy();
     return;
   }
-  if (!isAuthorized(req)) {
+  const auth = resolveAuth(req, parsedUrl);
+  if (!auth.authorized) {
     socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
     socket.destroy();
     return;
   }
+  req.snabbyAuth = auth;
   wss.handleUpgrade(req, socket, head, (ws) => {
     wss.emit('connection', ws, req);
   });
@@ -701,9 +1111,15 @@ server.on('upgrade', (req, socket, head) => {
 
 wss.on('connection', (ws, req) => {
   const ip = getClientIp(req);
+  const auth = req.snabbyAuth || { device: null };
   let currentDeviceId = null;
+  ws.isAlive = true;
+  ws.on('pong', () => {
+    ws.isAlive = true;
+  });
 
   ws.on('message', (raw) => {
+    ws.isAlive = true;
     let msg;
     try {
       msg = JSON.parse(raw.toString('utf8'));
@@ -711,13 +1127,18 @@ wss.on('connection', (ws, req) => {
       return;
     }
 
+    if (msg.type === 'ping') {
+      sendWs(ws, { type: 'pong' });
+      return;
+    }
+
     if (msg.type === 'register') {
-      let id = String(msg.id || crypto.randomUUID()).slice(0, 64);
+      let id = auth.device ? auth.device.id : String(msg.id || crypto.randomUUID()).slice(0, 64);
       const existing = peers.get(id);
-      if (existing && existing.ws !== ws && existing.ws.readyState === 1 && existing.ip !== ip) {
+      if (existing && existing.ws !== ws && existing.ws.readyState === 1 && existing.ip !== ip && !auth.device) {
         id = crypto.randomUUID();
       }
-      const name = String(msg.name || 'Perangkat').trim().slice(0, 48) || 'Perangkat';
+      const name = String(msg.name || auth.device?.name || 'Perangkat').trim().slice(0, 48) || 'Perangkat';
       const type = ['phone', 'tablet', 'desktop'].includes(msg.deviceType) ? msg.deviceType : 'desktop';
       currentDeviceId = id;
       peers.set(id, { id, name, type, ip, connectedAt: Date.now(), ws });
@@ -772,7 +1193,51 @@ wss.on('connection', (ws, req) => {
   });
 });
 
+setInterval(() => {
+  for (const client of wss.clients) {
+    if (client.isAlive === false) {
+      client.terminate();
+      continue;
+    }
+    client.isAlive = false;
+    try {
+      client.ping();
+    } catch {}
+  }
+}, 25000).unref();
+
+// UDP LAN Auto-Discovery Responder (Zero-QR Daily Connect for Android APK)
+const udpSocket = dgram.createSocket({ type: 'udp4', reuseAddr: true });
+udpSocket.on('error', (err) => {
+  logError('discovery.udp_error', err);
+});
+udpSocket.on('message', (msg, rinfo) => {
+  const text = msg.toString('utf8').trim();
+  if (text !== 'SNABBY_DISCOVER_V2' && text !== 'SNABBY_DISCOVER') return;
+  const addresses = getNetworkAddresses();
+  const reply = Buffer.from(
+    JSON.stringify({
+      service: 'snabby',
+      version: APP_VERSION,
+      serverId: SERVER_ID,
+      hostname: HOSTNAME,
+      port: PORT,
+      primaryUrl: addresses[0].url,
+      hostnameUrl: getHostnameUrl(),
+      tailscaleUrl: getTailscaleUrl(addresses),
+      addresses: addresses.map((a) => a.url),
+    })
+  );
+  udpSocket.send(reply, rinfo.port, rinfo.address, () => {});
+});
+udpSocket.bind(DISCOVERY_PORT, '0.0.0.0', () => {
+  try {
+    udpSocket.setBroadcast(true);
+  } catch {}
+  logInfo('discovery.udp_listening', { port: DISCOVERY_PORT });
+});
+
 server.listen(PORT, HOST, () => {
-  const addrs = getNetworkAddresses();
-  console.log(`Snabby aktif di http://${addrs[0].address}:${PORT} (lokal: http://127.0.0.1:${PORT})`);
+  const addresses = getNetworkAddresses();
+  logInfo('server.started', { version: APP_VERSION, host: HOST, port: PORT, primaryUrl: addresses[0].url });
 });

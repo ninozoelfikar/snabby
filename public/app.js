@@ -11,12 +11,16 @@
     ws: null,
     wsConnected: false,
     reconnectTimer: null,
+    pingTimer: null,
     peers: [],
     selectedTargetId: 'broadcast',
     stagedFiles: [],
     pendingBatches: new Map(),
     activeTransfers: new Map(),
+    activeXhrs: new Map(),
     incomingOffer: null,
+    latestIncomingText: null,
+    trustedDevices: [],
     history: [],
     historyFilter: 'all',
     network: null,
@@ -54,6 +58,20 @@
     quickTextInput: document.getElementById('quick-text-input'),
     activeTransfersPanel: document.getElementById('active-transfers-panel'),
     activeTransfersList: document.getElementById('active-transfers-list'),
+    btnClearDoneTransfers: document.getElementById('btn-clear-done-transfers'),
+    incomingTextPanel: document.getElementById('incoming-text-panel'),
+    incomingTextSender: document.getElementById('incoming-text-sender'),
+    incomingTextBody: document.getElementById('incoming-text-body'),
+    btnCloseIncomingText: document.getElementById('btn-close-incoming-text'),
+    btnCopyIncomingText: document.getElementById('btn-copy-incoming-text'),
+    btnOpenIncomingLink: document.getElementById('btn-open-incoming-link'),
+    btnGeneratePairQr: document.getElementById('btn-generate-pair-qr'),
+    btnDownloadApk: document.getElementById('btn-download-apk'),
+    toggleRequireTrusted: document.getElementById('toggle-require-trusted'),
+    trustedDevicesList: document.getElementById('trusted-devices-list'),
+    storageUsageBadge: document.getElementById('storage-usage-badge'),
+    retentionSelect: document.getElementById('retention-select'),
+    btnRunCleanup: document.getElementById('btn-run-cleanup'),
     navHistoryCount: document.getElementById('nav-history-count'),
     historyLoading: document.getElementById('history-loading'),
     historyError: document.getElementById('history-error'),
@@ -321,11 +339,14 @@
     els.activeTransfersList.innerHTML = items
       .map((item) => {
         const isDone = item.status === 'completed';
-        const speedText = !isDone && item.speedBps > 0 ? ` (${formatBytes(item.speedBps)}/${t('unit_sec')})` : '';
+        const isCancelled = item.status === 'cancelled';
+        const speedText = !isDone && !isCancelled && item.speedBps > 0 ? ` (${formatBytes(item.speedBps)}/${t('unit_sec')})` : '';
         const doneText = t('status_completed');
         const statusMarkup = isDone
           ? `<span class="status-inline done" aria-label="${escapeHtml(doneText)}" title="${escapeHtml(doneText)}">${statusIconSvg('completed')}<span class="hide-mobile">${escapeHtml(doneText)}</span></span>`
-          : `${escapeHtml(`${item.percent}%${speedText}`)}`;
+          : isCancelled
+            ? `<span class="status-inline">${escapeHtml(t('status_cancelled'))}</span>`
+            : `<div class="transfer-row-actions"><span>${escapeHtml(`${item.percent}%${speedText}`)}</span><button type="button" class="btn btn-icon btn-icon-sm danger" data-cancel-transfer="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('btn_cancel_transfer'))}" title="${escapeHtml(t('btn_cancel_transfer'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div>`;
         return `
           <div class="transfer-row">
             <div class="transfer-row-top">
@@ -371,21 +392,29 @@
             : ''
           : `<button type="button" class="btn btn-icon" data-copy-text="${escapeHtml(item.text_content || '')}" aria-label="${escapeHtml(t('aria_copy_text'))}" title="${escapeHtml(t('aria_copy_text'))}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button>`;
 
+        const isImage = isFile && isDone && /^image\/(png|jpeg|webp|gif)$/i.test(item.mime_type || '');
+        const thumbMarkup = isImage
+          ? `<img class="history-thumb" src="${apiUrl(`/api/transfers/${encodeURIComponent(item.id)}/preview`)}" alt="${escapeHtml(item.filename)}" loading="lazy" />`
+          : '';
+
         return `
           <article class="history-item">
-            <div class="history-main">
-              <div class="history-name">${escapeHtml(isFile ? item.filename : t('text_item_title'))}</div>
-              ${!isFile ? `<div class="history-text-preview">${escapeHtml(item.text_content || '')}</div>` : ''}
-              <div class="history-meta">
-                <span>${escapeHtml(t('meta_from_to', { from: item.sender_name, to: item.receiver_name }))}</span>
-                <span>${formatBytes(item.size_bytes)}</span>
-                <span>${formatTime(item.created_at)}</span>
-                <span class="status-pill ${escapeHtml(item.status)}" aria-label="${escapeHtml(sLabel)}" title="${escapeHtml(sLabel)}">${statusIconSvg(item.status)}<span class="hide-mobile">${escapeHtml(sLabel)}</span></span>
+            <div class="history-main${isImage ? ' history-item-with-thumb' : ''}">
+              ${thumbMarkup}
+              <div>
+                <div class="history-name">${escapeHtml(isFile ? item.filename : t('text_item_title'))}</div>
+                ${!isFile ? `<div class="history-text-preview">${escapeHtml(item.text_content || '')}</div>` : ''}
+                <div class="history-meta">
+                  <span>${escapeHtml(t('meta_from_to', { from: item.sender_name, to: item.receiver_name }))}</span>
+                  <span>${formatBytes(item.size_bytes)}</span>
+                  <span>${formatTime(item.created_at)}</span>
+                  <span class="status-pill ${escapeHtml(item.status)}" aria-label="${escapeHtml(sLabel)}" title="${escapeHtml(sLabel)}">${statusIconSvg(item.status)}<span class="hide-mobile">${escapeHtml(sLabel)}</span></span>
+                </div>
               </div>
             </div>
             <div class="history-actions">
               ${actionBtn}
-              <button type="button" class="btn btn-icon danger" data-delete-id="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('aria_delete'))}" title="${escapeHtml(t('aria_delete'))}">
+              <button type="button" class="btn btn-icon danger" data-remove-id="${escapeHtml(item.id)}" aria-label="${escapeHtml(t('aria_delete'))}" title="${escapeHtml(t('aria_delete'))}">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
               </button>
             </div>
@@ -418,7 +447,14 @@
       els.connectQrSvg.innerHTML = data.qrSvg;
       els.modalQrSvg.innerHTML = data.qrSvg;
       updatePinUi(data.pinEnabled);
+      if (els.toggleRequireTrusted) els.toggleRequireTrusted.checked = Boolean(data.requireTrusted);
+      if (els.retentionSelect) els.retentionSelect.value = String(data.retentionDays ?? 14);
+      if (els.storageUsageBadge) els.storageUsageBadge.textContent = formatBytes(data.storageBytes || 0);
+      if (els.btnDownloadApk) {
+        els.btnDownloadApk.classList.toggle('hidden', !data.apk?.available);
+      }
       renderExtraUrls();
+      loadTrustedDevices();
     } catch {
       els.sidebarLanUrl.textContent = location.origin;
     }
@@ -448,12 +484,49 @@
     }
   }
 
-  function uploadFileWithProgress(transferId, file) {
+  const INLINE_BUFFER_MAX_BYTES = 50 * 1024 * 1024;
+  const STAGE_SNAPSHOT_MAX_BYTES = 25 * 1024 * 1024;
+  const STAGE_SNAPSHOT_TOTAL_MAX = 100 * 1024 * 1024;
+
+  function snapshotStagedFile(file) {
+    if (!file || file._snabbyBufferPromise || file.size > STAGE_SNAPSHOT_MAX_BYTES) return;
+    let bufferedBytes = 0;
+    for (const f of state.stagedFiles) {
+      if (f._snabbyBuffer) bufferedBytes += f._snabbyBuffer.byteLength;
+    }
+    if (bufferedBytes + file.size > STAGE_SNAPSHOT_TOTAL_MAX) return;
+    file._snabbyBufferPromise = file
+      .arrayBuffer()
+      .then((buf) => {
+        file._snabbyBuffer = buf;
+        return buf;
+      })
+      .catch(() => null);
+  }
+
+  async function resolveUploadBody(file) {
+    if (file._snabbyBuffer) return file._snabbyBuffer;
+    if (file._snabbyBufferPromise) {
+      const buf = await file._snabbyBufferPromise;
+      if (buf) return buf;
+    }
+    if (file.size <= INLINE_BUFFER_MAX_BYTES && typeof file.arrayBuffer === 'function') {
+      try {
+        return await file.arrayBuffer();
+      } catch {
+        throw new Error('Gagal membaca file dari perangkat (coba pilih ulang file)');
+      }
+    }
+    return file;
+  }
+
+  function sendUploadAttempt(transferId, file, bodyPayload) {
     return new Promise((resolve, reject) => {
       const xhr = new XMLHttpRequest();
       const startedAt = Date.now();
       xhr.open('POST', apiUrl(`/api/transfers/${encodeURIComponent(transferId)}/upload`));
       xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream');
+      state.activeXhrs.set(transferId, xhr);
 
       xhr.upload.onprogress = (ev) => {
         if (!ev.lengthComputable) return;
@@ -471,6 +544,7 @@
       };
 
       xhr.onload = () => {
+        state.activeXhrs.delete(transferId);
         if (xhr.status >= 200 && xhr.status < 300) {
           state.activeTransfers.set(transferId, {
             id: transferId,
@@ -482,13 +556,43 @@
           renderActiveTransfers();
           resolve();
         } else {
-          reject(new Error('Upload failed'));
+          let errMsg = `Upload failed (${xhr.status})`;
+          try {
+            const parsed = JSON.parse(xhr.responseText);
+            if (parsed?.error) errMsg = parsed.error;
+          } catch {}
+          reject(new Error(errMsg));
         }
       };
 
-      xhr.onerror = () => reject(new Error('Network disconnected'));
-      xhr.send(file);
+      xhr.onerror = () => {
+        state.activeXhrs.delete(transferId);
+        const err = new Error('Network disconnected');
+        err.retryable = true;
+        reject(err);
+      };
+      xhr.onabort = () => {
+        state.activeXhrs.delete(transferId);
+        reject(new Error(t('toast_transfer_cancelled')));
+      };
+      xhr.send(bodyPayload);
     });
+  }
+
+  async function uploadFileWithProgress(transferId, file) {
+    const bodyPayload = await resolveUploadBody(file);
+    let lastErr;
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        await sendUploadAttempt(transferId, file, bodyPayload);
+        return;
+      } catch (err) {
+        lastErr = err;
+        if (!err.retryable || attempt === 3) break;
+        await new Promise((r) => setTimeout(r, 800 * attempt));
+      }
+    }
+    throw lastErr;
   }
 
   async function startBatchUpload(batchId) {
@@ -612,6 +716,14 @@
           deviceType: state.deviceType,
         })
       );
+      clearInterval(state.pingTimer);
+      state.pingTimer = setInterval(() => {
+        if (state.ws && state.ws.readyState === 1) {
+          try {
+            state.ws.send(JSON.stringify({ type: 'ping' }));
+          } catch {}
+        }
+      }, 20000);
     };
 
     ws.onmessage = (ev) => {
@@ -697,7 +809,23 @@
         loadHistory();
         if (msg.transfer.sender_id !== state.deviceId) {
           showToast(t('toast_text_received', { name: msg.transfer.sender_name }));
+          showIncomingTextCard(msg.transfer);
         }
+        return;
+      }
+
+      if (msg.type === 'transfer:cancelled') {
+        const cur = state.activeTransfers.get(msg.id);
+        if (cur) {
+          cur.status = 'cancelled';
+          renderActiveTransfers();
+        }
+        loadHistory();
+        return;
+      }
+
+      if (msg.type === 'devices:updated') {
+        loadTrustedDevices();
         return;
       }
 
@@ -713,11 +841,98 @@
 
     ws.onclose = () => {
       state.wsConnected = false;
+      clearInterval(state.pingTimer);
       els.connDot.className = 'status-dot offline';
       els.connLabel.textContent = t('conn_reconnecting');
       clearTimeout(state.reconnectTimer);
       state.reconnectTimer = setTimeout(connectWs, 2500);
     };
+  }
+
+  function ensureWsAlive() {
+    if (!state.ws || state.ws.readyState > 1) {
+      connectWs();
+      return;
+    }
+    if (state.ws.readyState === 1) {
+      try {
+        state.ws.send(JSON.stringify({ type: 'ping' }));
+      } catch {
+        try {
+          state.ws.close();
+        } catch {}
+        connectWs();
+      }
+    }
+  }
+
+  function showIncomingTextCard(transfer) {
+    if (!els.incomingTextPanel || !transfer) return;
+    state.latestIncomingText = transfer.text_content || '';
+    els.incomingTextSender.textContent = t('toast_text_received', { name: transfer.sender_name || 'Perangkat' });
+    els.incomingTextBody.textContent = state.latestIncomingText;
+    const trimmed = state.latestIncomingText.trim();
+    const isLink = /^https?:\/\/[^\s]+$/i.test(trimmed);
+    if (isLink) {
+      els.btnOpenIncomingLink.href = trimmed;
+      els.btnOpenIncomingLink.classList.remove('hidden');
+    } else {
+      els.btnOpenIncomingLink.classList.add('hidden');
+    }
+    els.incomingTextPanel.classList.remove('hidden');
+  }
+
+  async function cancelTransfer(id) {
+    const xhr = state.activeXhrs.get(id);
+    if (xhr) {
+      try {
+        xhr.abort();
+      } catch {}
+      state.activeXhrs.delete(id);
+    }
+    try {
+      await fetch(apiUrl(`/api/transfers/${encodeURIComponent(id)}/cancel`), { method: 'POST' });
+    } catch {}
+    const cur = state.activeTransfers.get(id);
+    if (cur) {
+      cur.status = 'cancelled';
+      renderActiveTransfers();
+    }
+    showToast(t('toast_transfer_cancelled'));
+    loadHistory();
+  }
+
+  function renderTrustedDevices() {
+    if (!els.trustedDevicesList) return;
+    if (!state.trustedDevices || state.trustedDevices.length === 0) {
+      els.trustedDevicesList.innerHTML = `<div class="trusted-meta">${escapeHtml(t('trusted_empty'))}</div>`;
+      return;
+    }
+    els.trustedDevicesList.innerHTML = state.trustedDevices
+      .map(
+        (d) => `
+          <div class="trusted-item">
+            <div>
+              <div class="trusted-name">${escapeHtml(d.name)}</div>
+              <div class="trusted-meta">${escapeHtml(d.last_ip || '-')} • ${formatTime(d.last_seen_at)}</div>
+            </div>
+            <button type="button" class="btn btn-icon danger" data-revoke-device="${escapeHtml(d.id)}" aria-label="${escapeHtml(t('aria_delete'))}" title="${escapeHtml(t('aria_delete'))}">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+            </button>
+          </div>
+        `
+      )
+      .join('');
+  }
+
+  async function loadTrustedDevices() {
+    try {
+      const res = await fetch(apiUrl('/api/devices'));
+      if (!res.ok) return;
+      const data = await res.json();
+      state.trustedDevices = data.devices || [];
+      renderTrustedDevices();
+    } catch {}
   }
 
   function refreshAllDynamicText() {
@@ -727,6 +942,7 @@
     renderActiveTransfers();
     renderHistory();
     renderExtraUrls();
+    renderTrustedDevices();
     updatePinUi(state.pinEnabled);
   }
 
@@ -799,14 +1015,18 @@
       e.preventDefault();
       els.dropzone.classList.remove('dragover');
       if (e.dataTransfer?.files?.length) {
-        state.stagedFiles.push(...Array.from(e.dataTransfer.files));
+        const dropped = Array.from(e.dataTransfer.files);
+        dropped.forEach(snapshotStagedFile);
+        state.stagedFiles.push(...dropped);
         renderStagedFiles();
       }
     });
 
     els.fileInput.addEventListener('change', () => {
       if (els.fileInput.files?.length) {
-        state.stagedFiles.push(...Array.from(els.fileInput.files));
+        const picked = Array.from(els.fileInput.files);
+        picked.forEach(snapshotStagedFile);
+        state.stagedFiles.push(...picked);
         els.fileInput.value = '';
         renderStagedFiles();
       }
@@ -875,9 +1095,9 @@
         copyText(copyBtn.dataset.copyText, t('toast_text_copied'));
         return;
       }
-      const delBtn = e.target.closest('[data-delete-id]');
+      const delBtn = e.target.closest('[data-remove-id]');
       if (delBtn) {
-        const id = delBtn.dataset.deleteId;
+        const id = delBtn.dataset.removeId;
         const res = await fetch(apiUrl(`/api/transfers/${encodeURIComponent(id)}`), { method: 'DELETE' });
         if (res.ok) {
           showToast(t('toast_item_deleted'));
@@ -974,6 +1194,124 @@
       els.appShell.classList.remove('hidden');
       bootApp();
     });
+    window.addEventListener('online', ensureWsAlive);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') ensureWsAlive();
+    });
+
+    if (els.btnCloseIncomingText) {
+      els.btnCloseIncomingText.addEventListener('click', () => {
+        els.incomingTextPanel.classList.add('hidden');
+      });
+    }
+    if (els.btnCopyIncomingText) {
+      els.btnCopyIncomingText.addEventListener('click', () => {
+        if (state.latestIncomingText) copyText(state.latestIncomingText, t('toast_text_copied'));
+      });
+    }
+    if (els.btnClearDoneTransfers) {
+      els.btnClearDoneTransfers.addEventListener('click', () => {
+        for (const [id, item] of state.activeTransfers.entries()) {
+          if (item.status === 'completed' || item.status === 'cancelled' || item.status === 'failed') {
+            state.activeTransfers.delete(id);
+          }
+        }
+        renderActiveTransfers();
+      });
+    }
+    els.activeTransfersList.addEventListener('click', (e) => {
+      const cancelBtn = e.target.closest('[data-cancel-transfer]');
+      if (!cancelBtn) return;
+      cancelTransfer(cancelBtn.dataset.cancelTransfer);
+    });
+
+    document.addEventListener('paste', (e) => {
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      const pastedFiles = [];
+      for (const item of items) {
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f) {
+            const named = f.name && f.name !== 'image.png'
+              ? f
+              : new File([f], `clipboard_${Date.now()}.png`, { type: f.type || 'image/png' });
+            pastedFiles.push(named);
+          }
+        }
+      }
+      if (pastedFiles.length > 0) {
+        pastedFiles.forEach(snapshotStagedFile);
+        state.stagedFiles.push(...pastedFiles);
+        renderStagedFiles();
+        showToast(t('toast_pasted_image'));
+      }
+    });
+
+    if (els.btnGeneratePairQr) {
+      els.btnGeneratePairQr.addEventListener('click', async () => {
+        try {
+          const res = await fetch(apiUrl('/api/pairing/create'), { method: 'POST' });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Gagal membuat QR Pairing');
+          els.modalQrSvg.innerHTML = data.qrSvg;
+          els.modalQrUrl.textContent = data.pairUrl;
+          els.qrDialog.showModal();
+          showToast(t('toast_pair_qr_ready'));
+        } catch (err) {
+          showToast(err.message, true);
+        }
+      });
+    }
+
+    if (els.toggleRequireTrusted) {
+      els.toggleRequireTrusted.addEventListener('change', async () => {
+        const res = await fetch(apiUrl('/api/settings/security'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ requireTrusted: els.toggleRequireTrusted.checked }),
+        });
+        if (res.ok) showToast(t('toast_security_saved'));
+      });
+    }
+
+    if (els.retentionSelect) {
+      els.retentionSelect.addEventListener('change', async () => {
+        const res = await fetch(apiUrl('/api/settings/security'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ retentionDays: Number(els.retentionSelect.value) }),
+        });
+        if (res.ok) showToast(t('toast_security_saved'));
+      });
+    }
+
+    if (els.btnRunCleanup) {
+      els.btnRunCleanup.addEventListener('click', async () => {
+        const res = await fetch(apiUrl('/api/storage/cleanup'), { method: 'POST' });
+        if (res.ok) {
+          const data = await res.json();
+          if (els.storageUsageBadge) els.storageUsageBadge.textContent = formatBytes(data.storageBytes || 0);
+          showToast(t('toast_cleanup_done', { n: data.removedCount || 0 }));
+          loadHistory();
+        }
+      });
+    }
+
+    if (els.trustedDevicesList) {
+      els.trustedDevicesList.addEventListener('click', async (e) => {
+        const btn = e.target.closest('[data-revoke-device]');
+        if (!btn) return;
+        const id = btn.dataset.revokeDevice;
+        const res = await fetch(apiUrl(`/api/devices/${encodeURIComponent(id)}`), { method: 'DELETE' });
+        if (res.ok) {
+          showToast(t('toast_device_revoked'));
+          loadTrustedDevices();
+        }
+      });
+    }
   }
 
   function bootApp() {
@@ -991,6 +1329,23 @@
     i18n.applyStaticTranslations();
     syncThemeIcons();
     bindEvents();
+    const params = new URLSearchParams(location.search);
+    const pairCode = params.get('pair');
+    if (pairCode) {
+      try {
+        await fetch(apiUrl('/api/pairing/claim'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            code: pairCode,
+            deviceId: state.deviceId,
+            deviceName: state.deviceName,
+            deviceType: state.deviceType,
+          }),
+        });
+        history.replaceState({}, '', location.pathname);
+      } catch {}
+    }
     try {
       const res = await fetch(apiUrl('/api/auth/status'));
       const data = await res.json();

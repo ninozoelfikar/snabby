@@ -4,6 +4,9 @@ uploads/
 *.db
 *.db-shm
 *.db-wal
+*.sqlite
+releases/*.apk
+android-app/build/
 .env
 .env.*
 PROJECT_STATE.md

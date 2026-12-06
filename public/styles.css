@@ -95,7 +95,7 @@ ul, ol { margin: 0; padding: 0; list-style: none; }
 
 /* ---------- Brand ---------- */
 .brand-lockup { display: flex; align-items: center; gap: 10px; }
-.brand-lockup-stack { flex-direction: column; align-items: flex-start; gap: 4px; }
+.brand-lockup-stack { flex-direction: column; align-items: center; text-align: center; gap: 4px; }
 .brand-logo {
   display: block;
   height: 56px;
@@ -815,4 +815,115 @@ dialog.modal::backdrop {
   .peers-list { grid-template-columns: 1fr 1fr; }
   .page-head h1 { font-size: 1.45rem; }
   .btn { padding: 0 14px; }
+}
+
+/* ---------- Snabby v2 Additions ---------- */
+.incoming-text-card {
+  margin-top: 16px;
+  background: var(--tint-lemon);
+  border: var(--bw) solid var(--line);
+  border-radius: var(--r-md);
+  padding: 16px;
+  box-shadow: 0 4px 0 var(--shadow-c);
+  animation: pop-in 0.3s var(--bounce);
+}
+.incoming-text-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.incoming-text-sender {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--ink);
+}
+.incoming-text-body {
+  background: var(--surface);
+  border: var(--bw) solid var(--line);
+  border-radius: var(--r-sm);
+  padding: 12px 14px;
+  font-size: 0.95rem;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 180px;
+  overflow-y: auto;
+}
+.incoming-text-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.history-thumb {
+  width: 52px;
+  height: 52px;
+  flex: none;
+  border-radius: 12px;
+  object-fit: cover;
+  border: var(--bw) solid var(--line);
+  background: var(--surface-2);
+}
+.history-item-with-thumb {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.trusted-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 12px;
+}
+.trusted-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--surface-2);
+  border: var(--bw) solid var(--line);
+  border-radius: var(--r-sm);
+}
+.trusted-name {
+  font-weight: 800;
+  font-size: 0.92rem;
+}
+.trusted-meta {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+.select-field {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: var(--bw) solid var(--line);
+  border-radius: var(--r-sm);
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 700;
+}
+.apk-banner {
+  margin-top: 14px;
+  padding: 14px;
+  border-radius: var(--r-md);
+  background: var(--tint-primary);
+  border: var(--bw) solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.apk-banner-title {
+  font-weight: 800;
+  font-size: 0.96rem;
+}
+.apk-banner-desc {
+  font-size: 0.84rem;
+  color: var(--muted);
+}
+.transfer-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
