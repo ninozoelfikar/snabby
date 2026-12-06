@@ -800,6 +800,9 @@ async function handleApi(req, res, parsedUrl) {
     if (!transfer) {
       return sendJson(res, 404, { error: 'Data transfer tidak ditemukan.' });
     }
+    if (auth.device && transfer.sender_id !== auth.device.id && transfer.receiver_id !== auth.device.id) {
+      return sendJson(res, 403, { error: 'Anda tidak memiliki izin membatalkan transfer ini.' });
+    }
     const active = activeUploads.get(id);
     if (active) {
       active.cancel();
@@ -909,6 +912,7 @@ async function handleApi(req, res, parsedUrl) {
 
     writeStream.on('error', () => {
       activeUploads.delete(id);
+      if (aborted) return;
       removeUploadedFile(transfer.stored_name);
       db.updateTransferStatus(id, 'failed');
       if (!res.headersSent) {
