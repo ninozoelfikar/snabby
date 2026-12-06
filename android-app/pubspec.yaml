@@ -12,8 +12,8 @@ dependencies:
   http: ^1.2.2
   web_socket_channel: ^3.0.1
   shared_preferences: ^2.3.3
-  file_picker: ^8.1.4
-  mobile_scanner: ^6.0.2
+  file_picker: ^10.3.10
+  mobile_scanner: ^7.0.0
   path_provider: ^2.1.5
   open_filex: ^4.5.0
 

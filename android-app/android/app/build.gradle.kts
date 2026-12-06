@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.kingutsman.snabby.snabby_android"
-    compileSdk = flutter.compileSdkVersion
+    compileSdk = 36
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
