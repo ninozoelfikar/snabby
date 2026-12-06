@@ -562,8 +562,16 @@ progress::-moz-progress-bar { background: repeating-linear-gradient(-45deg, var(
 .history-list > *:nth-child(4) { animation-delay: 0.12s; }
 .history-list > *:nth-child(n+5) { animation-delay: 0.16s; }
 
-.history-main { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 6px; }
-.history-name { font-size: 0.98rem; font-weight: 800; }
+.history-main { flex: 1; min-width: 0; overflow: hidden; display: flex; flex-direction: column; gap: 6px; }
+.history-main > div { min-width: 0; flex: 1; }
+.history-name {
+  font-size: 0.98rem;
+  font-weight: 800;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: block;
+}
 .history-text-preview {
   padding: 8px 12px; border-radius: var(--r-sm);
   background: var(--surface-2); border: 2px dashed var(--line);
@@ -686,11 +694,16 @@ dialog.modal::backdrop {
 .modal-actions { display: grid; grid-template-columns: 1fr 1.4fr; gap: 12px; margin-top: 18px; }
 .incoming-list { display: flex; flex-direction: column; gap: 8px; max-height: 36dvh; overflow-y: auto; padding: 2px; }
 .incoming-list > li {
-  display: flex; justify-content: space-between; gap: 10px;
-  padding: 10px 12px; font-weight: 700; font-size: 0.88rem; word-break: break-all;
+  display: flex; justify-content: space-between; align-items: center; gap: 10px;
+  padding: 10px 12px; font-weight: 700; font-size: 0.88rem;
   background: var(--tint-lemon);
   border: 2px solid var(--line); border-radius: var(--r-sm);
 }
+.incoming-list > li > span:first-child {
+  flex: 1; min-width: 0;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.incoming-list > li > span:last-child { flex: none; }
 
 /* ---------- Toast ---------- */
 .toast-container {
@@ -867,8 +880,17 @@ dialog.modal::backdrop {
 }
 .history-item-with-thumb {
   display: flex;
+  flex-direction: row;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+}
+.staged-name,
+.transfer-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .trusted-list {
   display: flex;

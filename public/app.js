@@ -301,7 +301,7 @@
       .map(
         (f, idx) => `
           <li class="staged-item">
-            <span class="staged-name">${escapeHtml(f.name)}</span>
+            <span class="staged-name" title="${escapeHtml(f.name)}">${escapeHtml(f.name)}</span>
             <span class="staged-size">${formatBytes(f.size)}</span>
             <button type="button" class="btn btn-icon btn-icon-sm danger" data-remove-staged="${idx}" aria-label="${escapeHtml(t('aria_delete'))} ${escapeHtml(f.name)}" title="${escapeHtml(t('aria_delete'))}">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
@@ -350,7 +350,7 @@
         return `
           <div class="transfer-row">
             <div class="transfer-row-top">
-              <div class="transfer-title">${escapeHtml(item.filename)}</div>
+              <div class="transfer-title" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</div>
               <div class="transfer-stats">${statusMarkup}</div>
             </div>
             <div class="progress-track">
@@ -402,7 +402,7 @@
             <div class="history-main${isImage ? ' history-item-with-thumb' : ''}">
               ${thumbMarkup}
               <div>
-                <div class="history-name">${escapeHtml(isFile ? item.filename : t('text_item_title'))}</div>
+                <div class="history-name" title="${escapeHtml(isFile ? item.filename : t('text_item_title'))}">${escapeHtml(isFile ? item.filename : t('text_item_title'))}</div>
                 ${!isFile ? `<div class="history-text-preview">${escapeHtml(item.text_content || '')}</div>` : ''}
                 <div class="history-meta">
                   <span>${escapeHtml(t('meta_from_to', { from: item.sender_name, to: item.receiver_name }))}</span>
